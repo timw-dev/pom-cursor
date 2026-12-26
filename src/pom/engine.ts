@@ -1,0 +1,1116 @@
+import { renderBonePlusPomeranian } from './bonePlusRenderer';
+import { sampleBonePose } from './boneRig';
+import type { ActionId, BonePomConfig } from './boneTypes';
+import { ACTION_CYCLE_MS } from './boneTypes';
+import type { PomSettings } from './settings';
+import { playPant, playPuppyBark } from './sound';
+import {
+  getDirCenterRad,
+  renderSpritePomeranian,
+  resolveDirectionWithHysteresis,
+} from './spriteRenderer';
+import type { SpriteDirection } from './spriteRenderer';
+
+export const ENGINE_BONE_CONFIG: BonePomConfig = {
+  eyeStyle: 'dot',
+  mouthStyle: 'full',
+  detailLevel: 'signature',
+  tailAccent: true,
+  showBlush: false,
+  fluffyRuff: true,
+  palette: 'inkGold',
+};
+
+interface DustPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  age: number;
+  life: number;
+}
+
+interface BurstState {
+  action: ActionId;
+  endTs: number;
+  rollDir: 1 | -1;
+}
+
+interface IdleMoodState {
+  action: ActionId;
+  chewing: boolean;
+  untilTs: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function shortestAngleDiff(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/**
+ * Unified dt-based Pomeranian cursor physics, toy-chase, 16-action idle & click engine.
+ * Drives both Smooth 3D Pup and Illustrated Pup identically.
+ */
+export class PomEngine {
+  boxW: number;
+  boxH: number;
+  active = false;
+  pointerX: number;
+  pointerY: number;
+  lastPointerX: number;
+  lastPointerY: number;
+  petX: number;
+  petY: number;
+  velX = 0;
+  velY = 0;
+  yawRad = (45 * Math.PI) / 180;
+  direction: SpriteDirection = 'se';
+  action: ActionId = 'sit';
+  speedScale = 1;
+  animTimeMs = 0;
+  rollDir: 1 | -1 = 1;
+  lastMoveTs: number;
+
+  // Toy state
+  toyX: number;
+  toyY: number;
+  toyVx = 0;
+  toyVy = 0;
+  toyZ = 0;
+  toyVz = 0;
+  toySpin = 0;
+  toyAngleRad: number = (48 * Math.PI) / 180; // -42° OS-arrow angle
+  toySparkle = 0;
+  isChewingToy = false;
+  private nextBatTs: number;
+  private batCount = 0;
+
+  // Interaction, anti-spin & idle state
+  private isChasing = false;
+  private burst: BurstState | null = null;
+  private idleMood: IdleMoodState | null = null;
+  private barkStartAnimMs = 0;
+  private enableIdleAudio = false;
+  private lastIdleBarkSoundTs = 0;
+  private lastIdlePantSoundTs = 0;
+  private awakeLookYaw = (45 * Math.PI) / 180;
+  private lastDirChangeTs = 0;
+  private shakeFlipCount = 0;
+  private shakeLastSign = 0;
+  private shakeWindowStart = 0;
+
+  // Dust particles
+  dust: DustPuff[] = [];
+  private nextDustTs = 0;
+  private allowAmbientIdlePlay: boolean;
+  private nativeToyCursorActive = false;
+
+  constructor(boxW: number, boxH: number, allowAmbientIdlePlay = true) {
+    this.boxW = boxW;
+    this.boxH = boxH;
+    this.allowAmbientIdlePlay = allowAmbientIdlePlay;
+    const cx = boxW * 0.5;
+    const cy = boxH * 0.55;
+    const now = performance.now();
+    this.pointerX = cx;
+    this.pointerY = cy;
+    this.lastPointerX = cx;
+    this.lastPointerY = cy;
+    this.petX = cx - 36;
+    this.petY = cy + 6;
+    this.toyX = cx;
+    this.toyY = cy;
+    this.lastMoveTs = now;
+    this.nextBatTs = now + 2200;
+  }
+
+  setIdleAudioEnabled(enabled: boolean): void {
+    this.enableIdleAudio = enabled;
+  }
+
+  private canPlaySpontaneousIdleSound(settings: PomSettings): boolean {
+    return (
+      this.enableIdleAudio &&
+      settings.cursorMode !== 'normal' &&
+      settings.soundEnabled &&
+      settings.soundVolume > 0 &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible')
+    );
+  }
+
+  private maybePlayIdlePantSound(now: number, settings: PomSettings): void {
+    if (
+      this.canPlaySpontaneousIdleSound(settings) &&
+      now - this.lastIdlePantSoundTs >= 18_000
+    ) {
+      playPant(settings.soundVolume);
+      this.lastIdlePantSoundTs = now;
+    }
+  }
+
+  setNativeToyCursorActive(active: boolean): void {
+    this.nativeToyCursorActive = active;
+    if (active) {
+      this.toyX = this.pointerX;
+      this.toyY = this.pointerY;
+      this.toyVx = 0;
+      this.toyVy = 0;
+      this.toyZ = 0;
+      this.toyVz = 0;
+      this.toySpin = 0;
+      this.toySparkle = 0;
+      this.isChewingToy = false;
+    }
+  }
+
+  resize(w: number, h: number): void {
+    this.boxW = Math.max(80, w);
+    this.boxH = Math.max(80, h);
+    this.pointerX = clamp(this.pointerX, 6, this.boxW - 6);
+    this.pointerY = clamp(this.pointerY, 6, this.boxH - 6);
+    this.toyX = clamp(this.toyX, 16, this.boxW - 16);
+    this.toyY = clamp(this.toyY, 16, this.boxH - 16);
+    this.petX = clamp(this.petX, 16, this.boxW - 16);
+    this.petY = clamp(this.petY, 16, this.boxH - 16);
+  }
+
+  /**
+   * Relocates the pet and toy near the pointer on monitor hand-off so the pet
+   * does not sprint backwards across the entire new screen.
+   */
+  relocateNearPointer(x: number, y: number, toyFollowDistance = 52): void {
+    const cx = clamp(x, 4, this.boxW - 4);
+    const cy = clamp(y, 4, this.boxH - 4);
+    const dirX = Math.cos(this.yawRad) >= 0 ? 1 : -1;
+
+    this.active = true;
+    this.pointerX = cx;
+    this.pointerY = cy;
+    this.lastPointerX = cx;
+    this.lastPointerY = cy;
+    this.toyX = cx;
+    this.toyY = cy;
+    this.toyVx = 0;
+    this.toyVy = 0;
+    this.toyZ = 0;
+    this.toyVz = 0;
+    this.toySpin = 0;
+
+    this.petX = clamp(cx - dirX * toyFollowDistance, 16, this.boxW - 16);
+    this.petY = clamp(cy, 16, this.boxH - 16);
+    this.velX = 0;
+    this.velY = 0;
+    this.isChasing = false;
+    this.dust.length = 0;
+    this.shakeFlipCount = 0;
+    this.wakeFromIdle(performance.now());
+  }
+
+  onPointerEnter(x: number, y: number, pointerMode: PomSettings['pointerMode']): void {
+    const cx = clamp(x, 4, this.boxW - 4);
+    const cy = clamp(y, 4, this.boxH - 4);
+    const now = performance.now();
+    this.active = true;
+    this.isChasing = false;
+    this.pointerX = cx;
+    this.pointerY = cy;
+    this.lastPointerX = cx;
+    this.lastPointerY = cy;
+    this.toyX = cx;
+    this.toyY = cy;
+    this.toyVx = 0;
+    this.toyVy = 0;
+    this.toyZ = 0;
+    this.toyVz = 0;
+    this.isChewingToy = false;
+    this.lastMoveTs = now;
+    this.idleMood = null;
+    this.nextBatTs = now + 2200;
+    if (pointerMode === 'pet') {
+      this.petX = cx;
+      this.petY = cy;
+    }
+  }
+
+  onPointerMove(x: number, y: number, now = performance.now()): void {
+    const cx = clamp(x, 4, this.boxW - 4);
+    const cy = clamp(y, 4, this.boxH - 4);
+    this.active = true;
+    const dx = cx - this.lastPointerX;
+    const dy = cy - this.lastPointerY;
+    const dist = Math.hypot(dx, dy);
+    this.pointerX = cx;
+    this.pointerY = cy;
+
+    if (dist > 2.5) {
+      this.lastPointerX = cx;
+      this.lastPointerY = cy;
+      this.lastMoveTs = now;
+      this.idleMood = null;
+      this.isChewingToy = false;
+      this.nextBatTs = now + 2100;
+
+      // Immediately snap toy back to cursor
+      this.toyX = cx;
+      this.toyY = cy;
+      this.toyVx = 0;
+      this.toyVy = 0;
+      this.toyZ = 0;
+      this.toyVz = 0;
+      this.toySpin = 0;
+
+      // Detect rapid back-and-forth mouse shake -> trigger Spin!
+      if (Math.abs(dx) > 12) {
+        const sign = dx > 0 ? 1 : -1;
+        if (now - this.shakeWindowStart > 550) {
+          this.shakeWindowStart = now;
+          this.shakeFlipCount = 0;
+          this.shakeLastSign = sign;
+        } else if (sign !== this.shakeLastSign) {
+          this.shakeLastSign = sign;
+          this.shakeFlipCount += 1;
+          if (this.shakeFlipCount >= 4) {
+            this.shakeFlipCount = 0;
+            this.triggerBurst('spin', 680, now);
+          }
+        }
+      }
+    }
+  }
+
+  onPointerLeave(pointerMode: PomSettings['pointerMode']): void {
+    this.active = false;
+    this.lastMoveTs = performance.now();
+    this.idleMood = null;
+    this.isChewingToy = false;
+    if (pointerMode === 'pet') {
+      this.pointerX = this.boxW * 0.5;
+      this.pointerY = this.boxH * 0.55;
+      this.toyX = this.pointerX;
+      this.toyY = this.pointerY;
+    }
+  }
+
+  onLeftClick(now = performance.now()): void {
+    this.wakeFromIdle(now);
+    this.triggerBurst('leftPaw', 540, now);
+  }
+
+  onRightClick(now = performance.now()): void {
+    this.wakeFromIdle(now);
+    this.triggerBurst('rightPaw', 540, now);
+  }
+
+  onMiddleClick(now = performance.now()): void {
+    this.wakeFromIdle(now);
+    this.triggerBurst('bothPaws', 620, now);
+  }
+
+  onDoubleClick(settings: PomSettings, now = performance.now()): void {
+    this.triggerBark(true, settings, now);
+  }
+
+  triggerBark(playSound = false, settings?: PomSettings, now = performance.now()): void {
+    this.wakeFromIdle(now);
+    this.triggerBurst('bark', 620, now);
+    if (playSound && settings?.soundEnabled) {
+      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+    }
+  }
+
+  onWheel(deltaY: number, now = performance.now()): void {
+    this.wakeFromIdle(now);
+    this.rollDir = deltaY < 0 ? -1 : 1;
+    this.triggerBurst('roll', 640, now);
+  }
+
+  previewDistanceChange(now = performance.now()): void {
+    this.wakeFromIdle(now);
+  }
+
+  private wakeFromIdle(now: number): void {
+    this.lastMoveTs = now;
+    this.idleMood = null;
+    this.isChewingToy = false;
+  }
+
+  private triggerBurst(action: ActionId, durationMs: number, now: number): void {
+    if (action === 'bark') {
+      this.barkStartAnimMs = this.animTimeMs;
+    }
+    this.burst = { action, endTs: now + durationMs, rollDir: this.rollDir };
+  }
+
+  private getVisualToyCenter(settings: PomSettings): { x: number; y: number } {
+    const tSize = settings.toySize;
+    if (settings.pointerMode === 'ball' || settings.pointerMode === 'bone') {
+      if (this.nativeToyCursorActive) {
+        return { x: this.toyX + tSize * 0.35, y: this.toyY + tSize * 0.35 };
+      }
+      if (settings.pointerMode === 'ball') {
+        const r = tSize * 0.42;
+        return {
+          x: this.toyX + r * 0.707,
+          y: this.toyY + r * 0.707 - this.toyZ * 0.35,
+        };
+      }
+      const len = tSize * 1.05;
+      return {
+        x: this.toyX + Math.cos(this.toyAngleRad) * len * 0.5,
+        y: this.toyY + Math.sin(this.toyAngleRad) * len * 0.5 - this.toyZ * 0.35,
+      };
+    }
+    return { x: this.toyX, y: this.toyY };
+  }
+
+  shouldThrottle4Fps(): boolean {
+    return (
+      this.action === 'sleep' &&
+      this.dust.length === 0 &&
+      this.toyZ === 0 &&
+      Math.hypot(this.velX, this.velY) < 4
+    );
+  }
+
+  private updateDirectionAntiSpin(targetYaw: number, dtSec: number, now: number, turnRate: number): void {
+    const diff = shortestAngleDiff(this.yawRad, targetYaw);
+    this.yawRad += diff * Math.min(1, turnRate * dtSec);
+
+    const candidate = resolveDirectionWithHysteresis(this.yawRad, this.direction);
+    if (candidate === this.direction) return;
+
+    const reversalDelta = Math.abs(shortestAngleDiff(this.yawRad, getDirCenterRad(this.direction)));
+    const isSharpReversal = reversalDelta > (125 * Math.PI) / 180;
+    if (isSharpReversal || now - this.lastDirChangeTs >= 115) {
+      this.direction = candidate;
+      this.lastDirChangeTs = now;
+    }
+  }
+
+  step(dtSec: number, dtMs: number, now: number, settings: PomSettings): void {
+    const w = this.boxW;
+    const h = this.boxH;
+    const isChaseMode = settings.pointerMode !== 'pet';
+    const isVisualToyMode = settings.pointerMode === 'ball' || settings.pointerMode === 'bone';
+    const hasOverlayToy = isVisualToyMode && !this.nativeToyCursorActive;
+    const idleMs = now - this.lastMoveTs;
+
+    if (this.burst && now >= this.burst.endTs) {
+      this.burst = null;
+    }
+
+    // 1. Toy bounce physics
+    if (hasOverlayToy) {
+      if (this.toyZ > 0 || Math.abs(this.toyVz) > 0.1 || Math.hypot(this.toyVx, this.toyVy) > 1) {
+        this.toyX += this.toyVx * dtSec;
+        this.toyY += this.toyVy * dtSec;
+        this.toyVx *= Math.pow(0.06, dtSec);
+        this.toyVy *= Math.pow(0.06, dtSec);
+        this.toySpin += (this.toyVx + this.toyVy) * 0.012 * dtSec;
+
+        this.toyZ += this.toyVz * dtSec;
+        this.toyVz -= 260 * dtSec;
+        if (this.toyZ <= 0) {
+          this.toyZ = 0;
+          if (Math.abs(this.toyVz) > 28) {
+            this.toyVz = -this.toyVz * 0.42;
+          } else {
+            this.toyVz = 0;
+          }
+        }
+
+        const pad = 22;
+        if (this.toyX < pad) {
+          this.toyX = pad;
+          this.toyVx = Math.abs(this.toyVx) * 0.6;
+        } else if (this.toyX > w - pad) {
+          this.toyX = w - pad;
+          this.toyVx = -Math.abs(this.toyVx) * 0.6;
+        }
+        if (this.toyY < pad + 26) {
+          this.toyY = pad + 26;
+          this.toyVy = Math.abs(this.toyVy) * 0.6;
+        } else if (this.toyY > h - pad) {
+          this.toyY = h - pad;
+          this.toyVy = -Math.abs(this.toyVy) * 0.6;
+        }
+      } else {
+        this.toySpin *= Math.pow(0.02, dtSec);
+      }
+      this.toySparkle = Math.max(0, this.toySparkle - dtSec * 2.1);
+    } else {
+      this.toyX = this.pointerX;
+      this.toyY = this.pointerY;
+      this.toyVx = 0;
+      this.toyVy = 0;
+      this.toyZ = 0;
+      this.toyVz = 0;
+      this.toySpin = 0;
+      this.toySparkle = 0;
+      this.isChewingToy = false;
+    }
+
+    // 2. Smooth toy angle transition: -42° OS-arrow angle while cursor, mouth-aligned horizontal while chewing!
+    const targetToyAngle =
+      hasOverlayToy && settings.pointerMode === 'bone' && this.isChewingToy
+        ? Math.sin(this.animTimeMs * 0.018) * 0.12 // gentle mouth chew wiggle horizontally
+        : (48 * Math.PI) / 180; // crisp -42° OS-arrow pointer angle
+    const angleDiff = shortestAngleDiff(this.toyAngleRad, targetToyAngle);
+    const angleSpeed = this.isChewingToy ? 10 : 28; // snaps cleanly back to -42° on mouse move
+    this.toyAngleRad += angleDiff * Math.min(1, angleSpeed * dtSec);
+
+    // 3. Pet steering toward target (configurable follow distance + optional idle approach/snuggle)
+    const canIdlePlay = this.active || this.allowAmbientIdlePlay;
+    const isIdleApproach =
+      isChaseMode &&
+      settings.approachToyOnIdle &&
+      canIdlePlay &&
+      idleMs >= 2200 &&
+      !this.burst;
+    const isSnugglingToSleep =
+      settings.idleBehavior !== 'awake' && isIdleApproach && idleMs >= 13500;
+    const dogCenterOffsetY = settings.petSize * 0.14;
+    let targetX = this.pointerX;
+    let targetY = this.pointerY;
+    let txCenter = this.toyX;
+    let tyCenter = this.toyY;
+    let dxToy = 0;
+    let dyToy = 0;
+    let distToy = 0;
+    let insideStopRing = false;
+
+    if (isChaseMode) {
+      const center = this.getVisualToyCenter(settings);
+      txCenter = center.x;
+      tyCenter = center.y;
+      dxToy = txCenter - this.petX;
+      dyToy = tyCenter - (this.petY + dogCenterOffsetY);
+      distToy = Math.hypot(dxToy, dyToy);
+
+      if (isSnugglingToSleep) {
+        const sideSign = this.petX <= txCenter ? -1 : 1;
+        const snuggleOffset = isVisualToyMode
+          ? Math.min(
+              settings.toyFollowDistance,
+              settings.petSize * 0.34 + settings.toySize * 0.42,
+            )
+          : Math.min(settings.toyFollowDistance, settings.petSize * 0.34);
+        const snuggleX = clamp(txCenter + sideSign * snuggleOffset, 18, w - 18);
+        const snuggleY = clamp(
+          tyCenter + (isVisualToyMode ? settings.toySize * 0.05 : 0) - dogCenterOffsetY,
+          18,
+          h - 18,
+        );
+        const snuggleDist = Math.hypot(snuggleX - this.petX, snuggleY - this.petY);
+        if (!this.isChasing) {
+          if (snuggleDist > 4) this.isChasing = true;
+        } else if (snuggleDist <= 2) {
+          this.isChasing = false;
+        }
+
+        if (this.isChasing) {
+          targetX = snuggleX;
+          targetY = snuggleY;
+        } else {
+          insideStopRing = true;
+          targetX = this.petX;
+          targetY = this.petY;
+        }
+      } else {
+        const approachStopDist = isVisualToyMode
+          ? Math.min(
+              settings.toyFollowDistance,
+              settings.petSize * 0.28 + settings.toySize * 0.35,
+            )
+          : Math.min(settings.toyFollowDistance, settings.petSize * 0.28);
+        const stopDist = isIdleApproach ? approachStopDist : settings.toyFollowDistance;
+        const wakeDist = stopDist + Math.max(20, stopDist * 0.22);
+
+        if (!this.isChasing) {
+          if (distToy > wakeDist || (isIdleApproach && distToy > stopDist + 6)) {
+            this.isChasing = true;
+          }
+        } else if (distToy <= stopDist + 4) {
+          this.isChasing = false;
+        }
+
+        if (this.isChasing && distToy > stopDist + 2) {
+          targetX = txCenter - (dxToy / distToy) * stopDist;
+          targetY = tyCenter - (dyToy / distToy) * stopDist - dogCenterOffsetY;
+        } else {
+          insideStopRing = true;
+          targetX = this.petX;
+          targetY = this.petY;
+        }
+      }
+    } else if (!this.active) {
+      this.isChasing = false;
+      targetX = w * 0.5;
+      targetY = h * 0.55;
+    } else {
+      this.isChasing = false;
+    }
+
+    const dx = targetX - this.petX;
+    const dy = targetY - this.petY;
+    const dist = Math.hypot(dx, dy);
+
+    let vx = 0;
+    let vy = 0;
+    if (insideStopRing) {
+      const decay = Math.exp(-16 * dtSec);
+      this.velX *= decay;
+      this.velY *= decay;
+      if (Math.hypot(this.velX, this.velY) < 0.5) {
+        this.velX = 0;
+        this.velY = 0;
+      }
+    } else {
+      if (isChaseMode) {
+        const maxSpeed = isIdleApproach ? 92 : 320 * settings.followSpeed;
+        const desiredSpeed = dist > 1.5 ? Math.min(maxSpeed, dist * (6.8 * settings.followSpeed)) : 0;
+        if (dist > 1.0) {
+          vx = (dx / dist) * desiredSpeed;
+          vy = (dy / dist) * desiredSpeed;
+        }
+      } else {
+        const stiffness = 18 * settings.followSpeed;
+        const step = Math.min(1, stiffness * dtSec);
+        vx = (dx * step) / Math.max(0.001, dtSec);
+        vy = (dy * step) / Math.max(0.001, dtSec);
+      }
+
+      this.petX += vx * dtSec;
+      this.petY += vy * dtSec;
+      // Smooth low-pass velocity filtering to suppress tight micro-turn jitter
+      this.velX = this.velX * 0.55 + vx * 0.45;
+      this.velY = this.velY * 0.55 + vy * 0.45;
+    }
+
+    const speed = Math.hypot(this.velX, this.velY);
+
+    const prevAction = this.action;
+    const prevChewing = this.isChewingToy;
+
+    // 4. Action selection: Interaction Burst -> Locomotion -> Weighted Idle State Machine
+    if (this.burst) {
+      this.action = this.burst.action;
+      this.rollDir = this.burst.rollDir;
+      this.speedScale = 1.05;
+      this.isChewingToy = false;
+    } else if (speed > 18) {
+      this.idleMood = null;
+      this.isChewingToy = false;
+      if (insideStopRing) {
+        // Cursor moved inside stop ring: brake without spinning away, keep facing toy
+        if (distToy > 6) {
+          const targetYaw = Math.atan2(dyToy, dxToy);
+          this.updateDirectionAntiSpin(targetYaw, dtSec, now, 10 * settings.followSpeed);
+        }
+      } else if (dist > 6) {
+        // Proximity yaw deadzone (dist > 6px) prevents spinning on tiny hand jitters near target
+        const targetYaw = Math.atan2(this.velY, this.velX);
+        this.updateDirectionAntiSpin(targetYaw, dtSec, now, 11.5 * settings.followSpeed);
+      }
+
+      if (speed > 175) {
+        this.action = 'run';
+        this.speedScale = clamp(speed / 285, 0.88, 1.48);
+      } else {
+        this.action = 'walk';
+        this.speedScale = clamp(speed / 120, 0.78, 1.25);
+      }
+    } else {
+      // Stationary: face pointer/toy cleanly in Chase mode (outside proximity jitter deadzone)
+      const isAwakeIdle = settings.idleBehavior === 'awake' && canIdlePlay && idleMs > 1800;
+      if (isChaseMode && distToy > 6 && !(isAwakeIdle && this.idleMood?.action === 'sit')) {
+        const targetYaw = Math.atan2(dyToy, dxToy);
+        this.updateDirectionAntiSpin(targetYaw, dtSec, now, 8);
+      }
+
+      if (!canIdlePlay || (settings.idleBehavior === 'awake' ? idleMs <= 1800 : idleMs < 2000)) {
+        this.action = 'sit';
+        this.speedScale = 1.0;
+        this.isChewingToy = false;
+      } else if (settings.idleBehavior === 'awake') {
+        if (!this.idleMood || now >= this.idleMood.untilTs) {
+          const duration = 3200 + Math.random() * 2600;
+          const r = Math.random();
+          if (r < 0.44) {
+            this.idleMood = { action: 'sit', chewing: false, untilTs: now + duration };
+            const lookAngles = [45, 90, 135] as const;
+            this.awakeLookYaw = (lookAngles[Math.floor(Math.random() * lookAngles.length)] * Math.PI) / 180;
+          } else if (r < 0.78) {
+            this.idleMood = { action: 'pant', chewing: false, untilTs: now + duration };
+          } else if (r < 0.88) {
+            this.idleMood = { action: 'stretch', chewing: false, untilTs: now + duration };
+          } else if (r < 0.94) {
+            this.idleMood = { action: 'leftPaw', chewing: false, untilTs: now + duration };
+          } else {
+            this.idleMood = { action: 'rightPaw', chewing: false, untilTs: now + duration };
+          }
+        }
+        if (this.idleMood.action === 'sit') {
+          if (isChaseMode && distToy > 24) {
+            this.updateDirectionAntiSpin(Math.atan2(dyToy, dxToy), dtSec, now, 6);
+          } else {
+            this.updateDirectionAntiSpin(this.awakeLookYaw, dtSec, now, 4.5);
+          }
+        }
+        this.action = this.idleMood.action;
+        this.isChewingToy = false;
+        this.speedScale = 1.0;
+      } else if (idleMs >= 18500) {
+        this.action = 'sleep';
+        this.speedScale = 1.0;
+        this.isChewingToy = false;
+      } else if (idleMs >= 15000) {
+        this.action = 'lieDown';
+        this.speedScale = 1.0;
+        this.isChewingToy = false;
+      } else if (isSnugglingToSleep) {
+        this.action = 'sit';
+        this.speedScale = 1.0;
+        this.isChewingToy = false;
+      } else if (settings.idleBehavior === 'calm') {
+        this.action = idleMs > 9000 ? 'lieDown' : 'sit';
+        this.speedScale = 1.0;
+        this.isChewingToy = false;
+      } else {
+        // 2s - 15s Playful weighted random idle transitions
+        if (!this.idleMood || now >= this.idleMood.untilTs) {
+          const r = Math.random();
+          if (hasOverlayToy && settings.approachToyOnIdle && r < 0.38) {
+            // Chew/play with toy!
+            this.idleMood = {
+              action: 'pant',
+              chewing: true,
+              untilTs: now + 2200 + Math.random() * 1100,
+            };
+            // Gentle playful toy nudge at start if ball or resting
+            if (settings.pointerMode === 'ball' && this.toyZ === 0 && now >= this.nextBatTs) {
+              this.batToy(now, settings, Math.max(90, settings.petSize * 0.45 + settings.toySize * 0.5));
+              this.idleMood.chewing = false;
+            }
+          } else if (r < 0.58) {
+            this.idleMood = { action: 'stretch', chewing: false, untilTs: now + 2100 };
+          } else if (r < 0.78) {
+            this.idleMood = { action: 'pant', chewing: false, untilTs: now + 2400 };
+          } else if (r < 0.88) {
+            this.barkStartAnimMs = this.animTimeMs;
+            this.idleMood = { action: 'bark', chewing: false, untilTs: now + 1150 };
+            if (
+              this.canPlaySpontaneousIdleSound(settings) &&
+              now - this.lastIdleBarkSoundTs > 10_000
+            ) {
+              playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+              this.lastIdleBarkSoundTs = now;
+            }
+          } else {
+            this.idleMood = { action: 'sit', chewing: false, untilTs: now + 2200 };
+          }
+        }
+
+        // Occasional ball bat while playful (only when approaching overlay toy on idle)
+        if (
+          hasOverlayToy &&
+          settings.approachToyOnIdle &&
+          settings.pointerMode === 'ball' &&
+          this.toyZ === 0 &&
+          now >= this.nextBatTs &&
+          this.idleMood.action !== 'stretch'
+        ) {
+          this.batToy(now, settings, Math.max(90, settings.petSize * 0.45 + settings.toySize * 0.5));
+        }
+
+        this.action = this.idleMood.action;
+        this.isChewingToy = hasOverlayToy && settings.approachToyOnIdle && this.idleMood.chewing;
+        this.speedScale = 1.0;
+      }
+    }
+
+    if ((prevAction !== 'pant' || prevChewing) && this.action === 'pant' && !this.isChewingToy) {
+      this.maybePlayIdlePantSound(now, settings);
+    }
+
+    this.animTimeMs += dtMs * this.speedScale;
+
+    // 5. Micro Dust Puffs when running fast
+    const dustScale = Math.max(0.65, Math.min(3.5, settings.petSize / 64));
+    if (settings.dustPuffs && this.action === 'run' && now >= this.nextDustTs) {
+      const backX = -Math.cos(this.yawRad);
+      const backY = -Math.sin(this.yawRad);
+      const spread = (Math.random() - 0.5) * 8 * dustScale;
+      const pawY = this.petY + settings.petSize * 0.34;
+      this.dust.push({
+        x: this.petX + backX * (settings.petSize * 0.22) - backY * spread * 0.35,
+        y: pawY + backY * (settings.petSize * 0.14) + backX * spread * 0.25,
+        vx: backX * (22 + Math.random() * 14),
+        vy: backY * 10 - (8 + Math.random() * 8),
+        radius: (2.2 + Math.random() * 1.8) * dustScale,
+        age: 0,
+        life: 0.34,
+      });
+      this.nextDustTs = now + 72 / this.speedScale;
+    }
+
+    for (let i = this.dust.length - 1; i >= 0; i--) {
+      const p = this.dust[i];
+      p.age += dtSec;
+      if (p.age >= p.life) {
+        this.dust.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      p.radius += 2.6 * dustScale * dtSec;
+    }
+  }
+
+  private batToy(now: number, settings: PomSettings, reachPx = 90): void {
+    const center = this.getVisualToyCenter(settings);
+    const dx = center.x - this.petX;
+    const dy = center.y - (this.petY + settings.petSize * 0.14);
+    const distToToy = Math.hypot(dx, dy);
+    if (distToToy <= reachPx) {
+      const baseAngle = Math.atan2(dy, dx);
+      const nudgeAngle = baseAngle + (this.batCount % 2 === 0 ? 0.55 : -0.55);
+      const impulse = 54 + (this.batCount % 3) * 14;
+      this.toyVx = Math.cos(nudgeAngle) * impulse;
+      this.toyVy = Math.sin(nudgeAngle) * impulse;
+      this.toyVz = 64;
+      this.toySparkle = 1.0;
+      this.batCount += 1;
+      this.nextBatTs = now + (this.batCount % 2 === 0 ? 3200 : 2100);
+    }
+  }
+
+  /**
+   * Renders toy pointer, micro dust puffs, and crisp unclipped speech bubbles (Woof! / Zzz) onto fxCtx.
+   */
+  renderFx(fxCtx: CanvasRenderingContext2D, settings: PomSettings, isDarkAtPoint?: (x: number, y: number) => boolean): void {
+    fxCtx.clearRect(0, 0, this.boxW, this.boxH);
+    const checkDark = isDarkAtPoint ?? ((x: number) => x > this.boxW * 0.5);
+
+    // 1. Micro Dust Puffs
+    for (const p of this.dust) {
+      const t = p.age / p.life;
+      const alpha = (1 - t) * (1 - t) * 0.55 * settings.opacity;
+      const onDark = checkDark(p.x, p.y);
+      fxCtx.beginPath();
+      fxCtx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      fxCtx.fillStyle = onDark
+        ? `rgba(225, 228, 238, ${alpha.toFixed(3)})`
+        : `rgba(148, 142, 130, ${alpha.toFixed(3)})`;
+      fxCtx.fill();
+    }
+
+    if (settings.cursorMode === 'normal') return;
+
+    // 2. Toy Pointer (Tennis Ball or Diagonal Mini Bone — hidden when Windows native toy cursor is active or in OS Cursor mode)
+    if (settings.pointerMode === 'ball' || settings.pointerMode === 'bone') {
+      if (!this.nativeToyCursorActive) {
+        const tx = this.toyX;
+        const ty = this.toyY - this.toyZ * 0.35;
+        const tSize = settings.toySize;
+        const onDark = checkDark(tx, ty);
+
+        if (this.toySparkle > 0.02) {
+          const sp = 1 - this.toySparkle;
+          fxCtx.save();
+          fxCtx.beginPath();
+          fxCtx.arc(this.toyX + tSize * 0.35, this.toyY + tSize * 0.35, tSize * 0.5 + sp * 12, 0, Math.PI * 2);
+          fxCtx.strokeStyle = `rgba(224, 166, 58, ${(this.toySparkle * 0.72).toFixed(3)})`;
+          fxCtx.lineWidth = 1.6;
+          fxCtx.stroke();
+          fxCtx.restore();
+        }
+
+        if (settings.pointerMode === 'ball') {
+          const r = tSize * 0.42;
+          const cx = tx + r * 0.707;
+          const cy = ty + r * 0.707;
+
+          const shScale = clamp(1 - this.toyZ / 60, 0.55, 1);
+          fxCtx.beginPath();
+          fxCtx.ellipse(
+            this.toyX + r * 0.707,
+            this.toyY + r * 0.707 + r * 0.92,
+            r * 0.92 * shScale,
+            r * 0.34 * shScale,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          fxCtx.fillStyle = onDark ? 'rgba(0,0,0,0.42)' : 'rgba(18,20,26,0.16)';
+          fxCtx.fill();
+
+          fxCtx.save();
+          fxCtx.globalAlpha = settings.opacity;
+          fxCtx.translate(cx, cy);
+          fxCtx.rotate(this.toySpin);
+
+          fxCtx.beginPath();
+          fxCtx.arc(0, 0, r, 0, Math.PI * 2);
+          fxCtx.fillStyle = settings.ballColor;
+          fxCtx.fill();
+          fxCtx.lineWidth = Math.max(1.2, tSize * 0.065);
+          fxCtx.strokeStyle = '#2A2622';
+          fxCtx.stroke();
+
+          fxCtx.beginPath();
+          fxCtx.arc(-r * 0.52, 0, r * 0.62, -Math.PI * 0.42, Math.PI * 0.42);
+          fxCtx.strokeStyle = '#FFFFFF';
+          fxCtx.lineWidth = Math.max(1.1, tSize * 0.065);
+          fxCtx.stroke();
+
+          fxCtx.beginPath();
+          fxCtx.arc(r * 0.52, 0, r * 0.62, Math.PI * 0.58, Math.PI * 1.42);
+          fxCtx.stroke();
+
+          fxCtx.beginPath();
+          fxCtx.arc(-r * 0.34, -r * 0.34, Math.max(1.2, r * 0.20), 0, Math.PI * 2);
+          fxCtx.fillStyle = 'rgba(255,255,255,0.78)';
+          fxCtx.fill();
+          fxCtx.restore();
+        } else {
+          // Diagonal Mini Bone (-42° OS-arrow angle while cursor, smoothly horizontal while chewing!)
+          const len = tSize * 1.05;
+          const kr = tSize * 0.145;
+          const sw = tSize * 0.095;
+          const rotRad = this.toyAngleRad + this.toySpin;
+
+          const shScale = clamp(1 - this.toyZ / 60, 0.55, 1);
+          fxCtx.beginPath();
+          fxCtx.ellipse(
+            this.toyX + len * 0.34,
+            this.toyY + len * 0.44,
+            len * 0.42 * shScale,
+            tSize * 0.14 * shScale,
+            0.55,
+            0,
+            Math.PI * 2,
+          );
+          fxCtx.fillStyle = onDark ? 'rgba(0,0,0,0.40)' : 'rgba(18,20,26,0.15)';
+          fxCtx.fill();
+
+          fxCtx.save();
+          fxCtx.globalAlpha = settings.opacity;
+          fxCtx.translate(tx, ty);
+          fxCtx.rotate(rotRad);
+
+          const x0 = kr * 0.95;
+          const x1 = len - kr * 0.95;
+          const ky = kr * 0.72;
+
+          fxCtx.fillStyle = settings.boneColor;
+          fxCtx.strokeStyle = '#2A2622';
+          fxCtx.lineWidth = Math.max(1.2, tSize * 0.062);
+
+          fxCtx.beginPath();
+          fxCtx.roundRect(x0, -sw, x1 - x0, sw * 2, sw * 0.6);
+          fxCtx.fill();
+          fxCtx.stroke();
+
+          const knobs: [number, number][] = [
+            [x0, -ky],
+            [x0, ky],
+            [x1, -ky],
+            [x1, ky],
+          ];
+          for (const [kx, kyy] of knobs) {
+            fxCtx.beginPath();
+            fxCtx.arc(kx, kyy, kr, 0, Math.PI * 2);
+            fxCtx.fill();
+            fxCtx.stroke();
+          }
+
+          fxCtx.beginPath();
+          fxCtx.roundRect(x0 - kr * 0.15, -sw * 0.78, x1 - x0 + kr * 0.30, sw * 1.56, sw * 0.5);
+          fxCtx.fill();
+          for (const [kx, kyy] of knobs) {
+            fxCtx.beginPath();
+            fxCtx.arc(kx, kyy, Math.max(0.5, kr - fxCtx.lineWidth * 0.5), 0, Math.PI * 2);
+            fxCtx.fill();
+          }
+
+          fxCtx.beginPath();
+          fxCtx.moveTo(x0 + kr * 0.3, -sw * 0.45);
+          fxCtx.lineTo(x1 - kr * 0.3, -sw * 0.45);
+          fxCtx.strokeStyle = 'rgba(255,255,255,0.75)';
+          fxCtx.lineWidth = Math.max(0.9, tSize * 0.045);
+          fxCtx.lineCap = 'round';
+          fxCtx.stroke();
+          fxCtx.restore();
+        }
+      }
+    } else if (settings.pointerMode === 'pet' && this.active) {
+      // Pet as Cursor mode: crisp 2px pixel-accurate aim dot
+      const px = this.pointerX;
+      const py = this.pointerY;
+      const onDark = checkDark(px, py);
+      fxCtx.beginPath();
+      fxCtx.arc(px, py, 2.5, 0, Math.PI * 2);
+      fxCtx.fillStyle = onDark ? 'rgba(24,24,29,0.78)' : 'rgba(255,255,255,0.88)';
+      fxCtx.fill();
+      fxCtx.beginPath();
+      fxCtx.arc(px, py, 1.35, 0, Math.PI * 2);
+      fxCtx.fillStyle = onDark ? '#FFFFFF' : '#18181D';
+      fxCtx.fill();
+    }
+
+    // 3. Staggered Zzz & snug Woof! positioned beside mouth/head on the facing side
+    if (settings.showBubbles) {
+      const side = Math.cos(this.yawRad) >= 0 ? 1 : -1;
+      const baseFont = Math.max(9, Math.min(34, Math.round(settings.petSize * 0.16)));
+
+      if (this.action === 'sleep') {
+        const bx0 = this.petX + side * settings.petSize * 0.28;
+        const by0 = this.petY - settings.petSize * 0.30;
+        const glyphs = ['Z', 'z', 'z'] as const;
+        const scales = [1.0, 0.82, 0.66] as const;
+
+        fxCtx.save();
+        fxCtx.textAlign = 'center';
+        fxCtx.textBaseline = 'middle';
+        for (let i = 0; i < 3; i++) {
+          const t = ((this.animTimeMs * 0.00055 + i * 0.33) % 1 + 1) % 1;
+          const alpha = Math.sin(t * Math.PI) * settings.opacity;
+          if (alpha <= 0.03) continue;
+          const fSize = Math.max(8, Math.round(baseFont * scales[i]));
+          const margin = Math.max(10, Math.round(fSize * 0.65));
+          const gx = clamp(bx0 + side * t * settings.petSize * 0.24, margin, this.boxW - margin);
+          const gy = clamp(by0 - t * settings.petSize * 0.28, margin, this.boxH - margin);
+
+          fxCtx.globalAlpha = alpha;
+          fxCtx.font = `800 ${fSize}px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+          fxCtx.lineWidth = Math.max(2.2, Math.min(6.5, fSize * 0.22));
+          fxCtx.strokeStyle = '#FFFFFF';
+          fxCtx.lineJoin = 'round';
+          fxCtx.strokeText(glyphs[i], gx, gy);
+          fxCtx.fillStyle = '#18181D';
+          fxCtx.fillText(glyphs[i], gx, gy);
+        }
+        fxCtx.restore();
+      } else if (this.action === 'bark') {
+        const cosY = Math.cos(this.yawRad);
+        const sinY = Math.sin(this.yawRad);
+
+        let origX: number;
+        let origY: number;
+        let driftX: number;
+        let driftY: number;
+        if (sinY < -0.55) {
+          origX = this.petX;
+          origY = this.petY - settings.petSize * 0.48;
+          driftX = 0;
+          driftY = -settings.petSize * 0.22;
+        } else if (cosY >= 0.25) {
+          origX = this.petX + settings.petSize * 0.44;
+          origY = this.petY - settings.petSize * 0.14;
+          driftX = settings.petSize * 0.18;
+          driftY = -settings.petSize * 0.22;
+        } else if (cosY <= -0.25) {
+          origX = this.petX - settings.petSize * 0.44;
+          origY = this.petY - settings.petSize * 0.14;
+          driftX = -settings.petSize * 0.18;
+          driftY = -settings.petSize * 0.22;
+        } else {
+          origX = this.petX + settings.petSize * 0.34;
+          origY = this.petY - settings.petSize * 0.14;
+          driftX = settings.petSize * 0.16;
+          driftY = -settings.petSize * 0.20;
+        }
+
+        const elapsed = Math.max(0, this.animTimeMs - this.barkStartAnimMs);
+        const t = (elapsed % 660) / 660;
+        const alpha =
+          (t < 0.14 ? t / 0.14 : t > 0.7 ? (1 - t) / 0.3 : 1) * settings.opacity;
+
+        if (alpha > 0.03) {
+          const pop = t < 0.2 ? 0.72 + (t / 0.2) * 0.34 : 1.06 - ((t - 0.2) / 0.8) * 0.12;
+          const fSize = Math.max(9, Math.round(baseFont * pop));
+
+          fxCtx.save();
+          fxCtx.textAlign = 'center';
+          fxCtx.textBaseline = 'middle';
+          fxCtx.lineJoin = 'round';
+          fxCtx.font = `800 ${fSize}px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+
+          const text = 'Woof!';
+          const tw = fxCtx.measureText(text).width;
+          const marginX = Math.max(10, Math.round(tw * 0.5 + 5));
+          const marginY = Math.max(10, Math.round(fSize * 0.65));
+          const gx = clamp(origX + driftX * t, marginX, this.boxW - marginX);
+          const gy = clamp(origY + driftY * t, marginY, this.boxH - marginY);
+
+          fxCtx.globalAlpha = alpha;
+          fxCtx.lineWidth = Math.max(2.4, Math.min(6.5, fSize * 0.24));
+          fxCtx.strokeStyle = '#18181D';
+          fxCtx.strokeText(text, gx, gy);
+          fxCtx.fillStyle = '#FFF7D6';
+          fxCtx.fillText(text, gx, gy);
+          fxCtx.restore();
+        }
+      }
+    }
+  }
+
+  /**
+   * Renders the Pomeranian itself onto petCtx at settings.petSize.
+   */
+  renderPet(
+    petCtx: CanvasRenderingContext2D,
+    settings: PomSettings,
+    darkSurface: boolean,
+  ): void {
+    if (settings.cursorMode === 'normal') {
+      petCtx.clearRect(0, 0, settings.petSize, settings.petSize);
+      return;
+    }
+
+    const sz = settings.petSize;
+    petCtx.save();
+    petCtx.globalAlpha = settings.opacity;
+
+    if (settings.cursorMode === 'smooth3d') {
+      const cyc = ACTION_CYCLE_MS[this.action];
+      let phase = (((this.animTimeMs % cyc) + cyc) % cyc) / cyc;
+      if (this.action === 'roll' && this.rollDir < 0) {
+        phase = (1 - phase) % 1;
+      }
+      const pose = sampleBonePose(this.action, phase);
+      renderBonePlusPomeranian(petCtx, {
+        pose,
+        config: ENGINE_BONE_CONFIG,
+        yawDeg: (this.yawRad * 180) / Math.PI,
+        sizePx: sz,
+        darkSurface,
+        showBones: false,
+        showBubbles: false,
+      });
+    } else {
+      renderSpritePomeranian(petCtx, {
+        action: this.action,
+        direction: this.direction,
+        timeMs: this.animTimeMs,
+        animTimeMs: this.animTimeMs,
+        sizePx: sz,
+        darkSurface,
+        rollDir: this.rollDir,
+        showBubbles: false,
+        isChewingToy: this.isChewingToy,
+        yawRad: this.yawRad,
+      });
+    }
+
+    petCtx.restore();
+  }
+}

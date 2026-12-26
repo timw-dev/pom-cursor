@@ -1,0 +1,372 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+
+fn default_toy_follow_distance() -> f64 {
+    52.0
+}
+
+fn default_approach_toy_on_idle() -> bool {
+    true
+}
+
+fn default_sound_volume() -> f64 {
+    1.5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub lang: String,
+    pub cursor_mode: String,
+    pub pointer_mode: String,
+    pub ball_color: String,
+    pub bone_color: String,
+    pub pet_size: u32,
+    pub toy_size: u32,
+    pub follow_speed: f64,
+    #[serde(default = "default_toy_follow_distance")]
+    pub toy_follow_distance: f64,
+    #[serde(default = "default_approach_toy_on_idle")]
+    pub approach_toy_on_idle: bool,
+    pub opacity: f64,
+    pub idle_behavior: String,
+    pub dust_puffs: bool,
+    pub show_bubbles: bool,
+    pub sound_enabled: bool,
+    pub sound_volume: f64,
+    #[serde(default)]
+    pub custom_sound_name: Option<String>,
+    #[serde(default)]
+    pub custom_sound_data_url: Option<String>,
+    pub run_at_startup: bool,
+    pub hotkey: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            lang: "vi".to_string(),
+            cursor_mode: "illustrated".to_string(),
+            pointer_mode: "bone".to_string(),
+            ball_color: "#C8EB4A".to_string(),
+            bone_color: "#FFE8A3".to_string(),
+            pet_size: 72,
+            toy_size: 18,
+            follow_speed: 1.85,
+            toy_follow_distance: default_toy_follow_distance(),
+            approach_toy_on_idle: default_approach_toy_on_idle(),
+            opacity: 1.0,
+            idle_behavior: "playful".to_string(),
+            dust_puffs: true,
+            show_bubbles: true,
+            sound_enabled: true,
+            sound_volume: default_sound_volume(),
+            custom_sound_name: None,
+            custom_sound_data_url: None,
+            run_at_startup: true,
+            hotkey: "CommandOrControl+Shift+P".to_string(),
+        }
+    }
+}
+
+pub fn sanitize_settings(settings: &mut AppSettings) {
+    if !matches!(
+        settings.pointer_mode.as_str(),
+        "system" | "pet" | "ball" | "bone"
+    ) {
+        settings.pointer_mode = "bone".to_string();
+    }
+
+    if !matches!(
+        settings.idle_behavior.as_str(),
+        "playful" | "calm" | "awake"
+    ) {
+        settings.idle_behavior = "playful".to_string();
+    }
+
+    settings.pet_size = settings.pet_size.clamp(32, 360);
+    settings.toy_size = settings.toy_size.clamp(16, 128);
+
+    if !settings.toy_follow_distance.is_finite() {
+        settings.toy_follow_distance = default_toy_follow_distance();
+    } else {
+        settings.toy_follow_distance = settings.toy_follow_distance.clamp(20.0, 360.0);
+    }
+
+    if !settings.sound_volume.is_finite() {
+        settings.sound_volume = default_sound_volume();
+    } else {
+        settings.sound_volume = settings.sound_volume.clamp(0.0, 3.0);
+    }
+
+    if let Some(ref data_url) = settings.custom_sound_data_url {
+        if !data_url.starts_with("data:audio/") || data_url.len() > 2_200_000 {
+            settings.custom_sound_data_url = None;
+            settings.custom_sound_name = None;
+        }
+    }
+}
+
+fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Failed to resolve app_config_dir: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create config dir: {e}"))?;
+    Ok(dir.join("settings.json"))
+}
+
+pub fn load_settings_file(app: &AppHandle) -> AppSettings {
+    let Ok(path) = settings_file_path(app) else {
+        return AppSettings::default();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return AppSettings::default();
+    };
+    let mut settings = serde_json::from_str::<AppSettings>(&raw).unwrap_or_default();
+    sanitize_settings(&mut settings);
+    settings
+}
+
+pub fn save_settings_file(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    let mut sanitized = settings.clone();
+    sanitize_settings(&mut sanitized);
+    let path = settings_file_path(app)?;
+    let json = serde_json::to_string_pretty(&sanitized)
+        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Failed to write settings.json: {e}"))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn set_startup_enabled(enabled: bool) {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const VALUE_NAME: &str = "PomCursor";
+
+    if enabled {
+        if let Ok(exe) = std::env::current_exe() {
+            let exe_arg = format!("\"{}\"", exe.display());
+            let _ = Command::new("reg.exe")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args([
+                    "add",
+                    REG_KEY,
+                    "/v",
+                    VALUE_NAME,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &exe_arg,
+                    "/f",
+                ])
+                .output();
+        }
+    } else {
+        let _ = Command::new("reg.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["delete", REG_KEY, "/v", VALUE_NAME, "/f"])
+            .output();
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_startup_enabled(enabled: bool) {
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let launch_agents = PathBuf::from(home).join("Library/LaunchAgents");
+    let plist_path = launch_agents.join("com.pomcursor.desktop.plist");
+
+    if !enabled {
+        let _ = fs::remove_file(plist_path);
+        return;
+    }
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if fs::create_dir_all(&launch_agents).is_err() {
+        return;
+    }
+    let escaped = exe
+        .to_string_lossy()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.pomcursor.desktop</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <string>com.pomcursor.desktop</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{escaped}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+"#
+    );
+    let _ = fs::write(plist_path, plist);
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn set_startup_enabled(_enabled: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_json_deserializes_with_new_defaults() {
+        let legacy = r#"{
+            "lang": "en",
+            "cursorMode": "smooth3d",
+            "petSize": 96
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).expect("deserialize legacy json");
+        assert_eq!(parsed.lang, "en");
+        assert_eq!(parsed.cursor_mode, "smooth3d");
+        assert_eq!(parsed.pet_size, 96);
+        assert_eq!(parsed.toy_follow_distance, 52.0);
+        assert!(parsed.approach_toy_on_idle);
+        assert_eq!(parsed.sound_volume, 1.5);
+        assert_eq!(parsed.custom_sound_name, None);
+        assert_eq!(parsed.custom_sound_data_url, None);
+    }
+
+    #[test]
+    fn sanitize_clamps_sizes_distance_and_rejects_invalid_audio_data_url() {
+        let mut s = AppSettings {
+            pet_size: 8,
+            toy_size: 4,
+            toy_follow_distance: 5.0,
+            custom_sound_name: Some("bad.mp3".to_string()),
+            custom_sound_data_url: Some("https://evil.example/a.mp3".to_string()),
+            ..Default::default()
+        };
+        sanitize_settings(&mut s);
+        assert_eq!(s.pet_size, 32);
+        assert_eq!(s.toy_size, 16);
+        assert_eq!(s.toy_follow_distance, 20.0);
+        assert_eq!(s.custom_sound_data_url, None);
+        assert_eq!(s.custom_sound_name, None);
+
+        let mut too_big = AppSettings {
+            pet_size: 999,
+            toy_size: 512,
+            toy_follow_distance: 999.0,
+            custom_sound_name: Some("big.wav".to_string()),
+            custom_sound_data_url: Some(format!("data:audio/wav;base64,{}", "A".repeat(2_200_000))),
+            ..Default::default()
+        };
+        sanitize_settings(&mut too_big);
+        assert_eq!(too_big.pet_size, 360);
+        assert_eq!(too_big.toy_size, 128);
+        assert_eq!(too_big.toy_follow_distance, 360.0);
+        assert_eq!(too_big.custom_sound_data_url, None);
+        assert_eq!(too_big.custom_sound_name, None);
+
+        let mut valid = AppSettings {
+            pet_size: 240,
+            toy_size: 80,
+            toy_follow_distance: f64::NAN,
+            custom_sound_name: Some("bark.wav".to_string()),
+            custom_sound_data_url: Some("data:audio/wav;base64,UklGRg==".to_string()),
+            ..Default::default()
+        };
+        sanitize_settings(&mut valid);
+        assert_eq!(valid.pet_size, 240);
+        assert_eq!(valid.toy_size, 80);
+        assert_eq!(valid.toy_follow_distance, 52.0);
+        assert_eq!(valid.custom_sound_name.as_deref(), Some("bark.wav"));
+        assert!(valid.custom_sound_data_url.is_some());
+    }
+
+    #[test]
+    fn sanitize_pointer_mode_accepts_system_and_defaults_invalid_to_bone() {
+        for mode in ["system", "pet", "ball", "bone"] {
+            let mut s = AppSettings {
+                pointer_mode: mode.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.pointer_mode, mode);
+        }
+
+        for invalid in ["", "laser", "cursor"] {
+            let mut s = AppSettings {
+                pointer_mode: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.pointer_mode, "bone");
+        }
+    }
+
+    #[test]
+    fn sanitize_clamps_sound_volume_with_finite_fallback() {
+        let mut low = AppSettings {
+            sound_volume: -0.5,
+            ..Default::default()
+        };
+        sanitize_settings(&mut low);
+        assert_eq!(low.sound_volume, 0.0);
+
+        let mut high = AppSettings {
+            sound_volume: 5.0,
+            ..Default::default()
+        };
+        sanitize_settings(&mut high);
+        assert_eq!(high.sound_volume, 3.0);
+
+        let mut boosted = AppSettings {
+            sound_volume: 2.4,
+            ..Default::default()
+        };
+        sanitize_settings(&mut boosted);
+        assert_eq!(boosted.sound_volume, 2.4);
+
+        for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid = AppSettings {
+                sound_volume: non_finite,
+                ..Default::default()
+            };
+            sanitize_settings(&mut invalid);
+            assert_eq!(invalid.sound_volume, 1.5);
+        }
+    }
+
+    #[test]
+    fn sanitize_idle_behavior_preserves_valid_modes_and_defaults_invalid_to_playful() {
+        for mode in ["playful", "calm", "awake"] {
+            let mut s = AppSettings {
+                idle_behavior: mode.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.idle_behavior, mode);
+        }
+
+        for invalid in ["", "sleepy", "nap", "hyper"] {
+            let mut s = AppSettings {
+                idle_behavior: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.idle_behavior, "playful");
+        }
+    }
+}

@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Minimal offline-only permissions for Pom Cursor settings and overlay windows","local":true,"windows":["settings","overlay"],"permissions":["core:default","core:event:default","core:window:default","global-shortcut:default"]}}

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pom Cursor</title>
+  </head>
+  <body>
+    <!-- Transparent Full-Viewport Desktop Overlay (?view=overlay) -->
+    <div id="overlay-root" class="overlay-root" hidden>
+      <canvas id="overlay-fx" class="overlay-layer" aria-hidden="true"></canvas>
+      <canvas id="overlay-pet" class="overlay-pet" aria-hidden="true"></canvas>
+    </div>
+
+    <!-- Consumer Desktop Settings Window -->
+    <div id="app-shell" class="app-shell">
+      <header class="app-header">
+        <div class="brand">
+          <img src="./sprites/a3/sit_se.png" alt="Pom Cursor" class="brand-icon" />
+          <h1 id="txt-app-title">Pom Cursor</h1>
+        </div>
+
+        <nav class="segmented" role="tablist" aria-label="Views">
+          <button type="button" id="tab-btn-settings" class="seg-btn is-active" role="tab" aria-selected="true" data-tab="settings">Cài đặt</button>
+          <button type="button" id="tab-btn-tricks" class="seg-btn" role="tab" aria-selected="false" data-tab="tricks">Hành động</button>
+        </nav>
+
+        <div class="segmented" role="group" aria-label="Language">
+          <button type="button" class="seg-btn is-active" data-lang="vi">VI</button>
+          <button type="button" class="seg-btn" data-lang="en">EN</button>
+        </div>
+      </header>
+
+      <!-- Tab 1: Settings -->
+      <main id="view-settings" class="settings-layout">
+        <div class="settings-col">
+          <!-- Card 1: Cursor Style -->
+          <section class="card">
+            <h2 id="txt-sec-cursor" class="card-title">Kiểu con trỏ</h2>
+            <div class="segmented seg-full" role="group" aria-label="Cursor Mode">
+              <button type="button" id="btn-mode-normal" class="seg-btn" data-cursor-mode="normal">Chuột thường</button>
+              <button type="button" id="btn-mode-smooth3d" class="seg-btn" data-cursor-mode="smooth3d">Cún 3D</button>
+              <button type="button" id="btn-mode-illustrated" class="seg-btn is-active" data-cursor-mode="illustrated">Cún 2D</button>
+            </div>
+
+            <div class="setting-row">
+              <span id="txt-hotkey" class="row-label">Phím tắt nhanh</span>
+              <kbd id="hotkey-pill" class="hotkey-pill tabular-nums">⌘⇧P</kbd>
+            </div>
+
+            <label class="setting-row toggle-row" for="chk-startup">
+              <span id="txt-startup" class="row-label">Khởi động cùng hệ thống</span>
+              <span class="switch">
+                <input id="chk-startup" type="checkbox" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+          </section>
+
+          <!-- Card 2: Toy & Size -->
+          <section class="card">
+            <h2 id="txt-sec-toy" class="card-title">Đồ chơi &amp; Kích thước</h2>
+            <div id="seg-pointer" class="segmented seg-full seg-4" role="group" aria-label="Pointer Mode">
+              <button type="button" id="btn-ptr-system" class="seg-btn" data-pointer-mode="system" data-pointer="system">Mũi tên thật</button>
+              <button type="button" id="btn-ptr-pet" class="seg-btn" data-pointer-mode="pet" data-pointer="pet">Cún làm trỏ</button>
+              <button type="button" id="btn-ptr-ball" class="seg-btn" data-pointer-mode="ball" data-pointer="ball">Quả bóng</button>
+              <button type="button" id="btn-ptr-bone" class="seg-btn is-active" data-pointer-mode="bone" data-pointer="bone">Khúc xương</button>
+            </div>
+
+            <div id="toy-visual-options" class="toy-visual-options">
+              <div id="row-toy-color" class="setting-row">
+                <span id="txt-toy-color" class="row-label">Màu đồ chơi</span>
+                <div id="swatch-group" class="swatch-group" role="group" aria-label="Toy color"></div>
+              </div>
+
+              <div id="row-toy-size" class="slider-row">
+                <div class="slider-head">
+                  <label id="txt-toy-size" class="row-label" for="rng-toy-size">Kích thước đồ chơi</label>
+                  <span id="val-toy-size" class="val-pill tabular-nums">18 px</span>
+                </div>
+                <input id="rng-toy-size" class="range-input" type="range" min="16" max="128" step="2" value="18" />
+              </div>
+
+              <p id="txt-win-cursor-hint" class="toy-hint">Trên Windows, mũi tên gốc tự đổi thành đồ chơi (không bị chồng 2 chuột).</p>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="txt-pet-size" class="row-label" for="rng-pet-size">Kích thước cún</label>
+                <span id="val-pet-size" class="val-pill tabular-nums">72 px</span>
+              </div>
+              <input id="rng-pet-size" class="range-input" type="range" min="32" max="360" step="4" value="72" />
+            </div>
+
+            <div id="toy-follow-options" class="toy-follow-options">
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label id="txt-toy-distance" class="row-label" for="rng-toy-distance">Khoảng cách với đồ chơi</label>
+                  <span id="val-toy-distance" class="val-pill tabular-nums">52 px</span>
+                </div>
+                <input id="rng-toy-distance" class="range-input" type="range" min="20" max="360" step="4" value="52" />
+              </div>
+
+              <label class="setting-row toggle-row" for="chk-approach-idle">
+                <span id="txt-approach-idle" class="row-label">Tự lại gần đồ chơi khi nghỉ</span>
+                <span class="switch">
+                  <input id="chk-approach-idle" type="checkbox" checked />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="txt-follow-speed" class="row-label" for="rng-follow-speed">Tốc độ đuổi theo</label>
+                <span id="val-follow-speed" class="val-pill tabular-nums">1.10×</span>
+              </div>
+              <input id="rng-follow-speed" class="range-input" type="range" min="0.5" max="2.0" step="0.05" value="1.1" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label id="txt-opacity" class="row-label" for="rng-opacity">Độ rõ nét</label>
+                <span id="val-opacity" class="val-pill tabular-nums">100%</span>
+              </div>
+              <input id="rng-opacity" class="range-input" type="range" min="0.6" max="1.0" step="0.05" value="1.0" />
+            </div>
+          </section>
+
+          <!-- Card 3: Behavior & Sound -->
+          <section class="card">
+            <h2 id="txt-sec-behavior" class="card-title">Hành vi &amp; Âm thanh</h2>
+
+            <div class="setting-row">
+              <label id="txt-idle-style" class="row-label" for="sel-idle">Khi đứng yên</label>
+              <select id="sel-idle" class="select-input">
+                <option value="playful">Nghịch ngợm</option>
+                <option value="calm">Yên tĩnh</option>
+                <option value="awake" id="opt-idle-awake">Tỉnh táo (không ngủ)</option>
+              </select>
+            </div>
+
+            <label class="setting-row toggle-row" for="chk-dust">
+              <span id="txt-dust" class="row-label">Hiệu ứng bụi chạy</span>
+              <span class="switch">
+                <input id="chk-dust" type="checkbox" checked />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="setting-row toggle-row" for="chk-bubbles">
+              <span id="txt-bubbles" class="row-label">Bong bóng chữ (Woof! / Zzz)</span>
+              <span class="switch">
+                <input id="chk-bubbles" type="checkbox" checked />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <label class="setting-row toggle-row" for="chk-sound">
+              <span id="txt-sound" class="row-label">Tiếng sủa nhẹ</span>
+              <span class="switch">
+                <input id="chk-sound" type="checkbox" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <div id="row-volume" class="slider-row">
+              <div class="slider-head">
+                <label id="txt-volume" class="row-label" for="rng-volume">Âm lượng</label>
+                <div class="volume-right">
+                  <span id="val-volume" class="val-pill tabular-nums">150%</span>
+                  <button type="button" id="btn-test-sound" class="mini-btn">Nghe thử</button>
+                </div>
+              </div>
+              <input id="rng-volume" class="range-input" type="range" min="0" max="300" step="5" value="150" />
+            </div>
+
+            <div id="row-custom-sound" class="custom-sound-block">
+              <div class="setting-row custom-sound-row">
+                <span id="txt-custom-sound" class="row-label">Âm thanh sủa riêng</span>
+                <div class="custom-sound-controls">
+                  <input
+                    id="customSoundInput"
+                    type="file"
+                    accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a"
+                    hidden
+                  />
+                  <button type="button" id="btn-choose-sound" class="mini-btn">Chọn file âm thanh</button>
+                  <span id="custom-sound-name" class="sound-pill is-default">Mặc định</span>
+                  <button
+                    type="button"
+                    id="btn-reset-sound"
+                    class="mini-btn mini-btn-icon"
+                    title="Mặc định"
+                    aria-label="Mặc định"
+                    hidden
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <p id="custom-sound-error" class="inline-error" hidden>File tối đa 1.5 MB (.mp3, .wav, .ogg)</p>
+            </div>
+          </section>
+        </div>
+
+        <!-- Right Column: Sticky Single Live Preview Box -->
+        <aside class="preview-col">
+          <div class="card preview-card">
+            <div class="preview-head">
+              <h2 id="txt-preview-title" class="card-title">Xem trước trực tiếp</h2>
+              <span id="preview-status" class="status-badge">Ngồi ngoan</span>
+            </div>
+            <p id="txt-preview-hint" class="preview-hint">Di chuyển, bấm trái/phải, cuộn chuột (Lăn) hoặc lắc nhanh (Xoay)</p>
+
+            <div id="preview-arena" class="preview-arena">
+              <div class="preview-targets">
+                <button type="button" id="btn-test-a" class="target-btn">Thử bấm A</button>
+                <button type="button" id="btn-test-b" class="target-btn">Thử bấm B</button>
+                <button type="button" id="btn-test-reset" class="target-btn target-reset">Đặt lại</button>
+                <span id="txt-click-count" class="click-pill tabular-nums">Đã bấm: 0</span>
+              </div>
+
+              <canvas id="preview-fx" class="preview-fx" aria-hidden="true"></canvas>
+              <canvas id="preview-pet" class="preview-pet" width="52" height="52" aria-hidden="true"></canvas>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- Tab 2: Tricks (Lazy-Rendered ONLY when active) -->
+      <section id="view-tricks" class="tricks-layout" hidden>
+        <div class="card tricks-card">
+          <div class="tricks-top">
+            <div>
+              <h2 id="txt-tricks-title" class="card-title">16 Hành động của Cún</h2>
+              <p id="txt-tricks-hint" class="preview-hint">Chọn một động tác và hướng nhìn để xem chi tiết từng góc</p>
+            </div>
+
+            <div class="tricks-toolbar">
+              <div class="compass-strip" role="group" aria-label="Compass direction">
+                <button type="button" class="snap-btn" data-dir="nw">↖</button>
+                <button type="button" class="snap-btn" data-dir="n">↑</button>
+                <button type="button" class="snap-btn" data-dir="ne">↗</button>
+                <button type="button" class="snap-btn" data-dir="w">←</button>
+                <button type="button" class="snap-btn" data-dir="e">→</button>
+                <button type="button" class="snap-btn" data-dir="sw">↙</button>
+                <button type="button" class="snap-btn" data-dir="s">↓</button>
+                <button type="button" class="snap-btn is-active" data-dir="se">↘</button>
+              </div>
+
+              <button type="button" id="btn-tricks-play" class="mini-btn is-active">❚❚ Đang phát</button>
+              <button type="button" id="btn-tricks-bones" class="mini-btn">Hiện khung xương</button>
+            </div>
+          </div>
+
+          <div class="tricks-body">
+            <div class="tricks-stage-box">
+              <canvas id="tricks-stage" width="320" height="320" aria-label="Trick stage preview"></canvas>
+              <div class="tricks-stage-footer">
+                <span id="tricks-active-label" class="status-badge">Chạy nhảy · SE (45°)</span>
+              </div>
+            </div>
+
+            <div id="tricks-grid" class="tricks-grid" role="group" aria-label="16 Pomeranian tricks"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
