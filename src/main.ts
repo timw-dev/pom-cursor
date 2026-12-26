@@ -11,10 +11,12 @@ import { UI_STRINGS } from './pom/i18n';
 import type {
   BallColor,
   BoneColor,
+  CompanionMode,
   CursorMode,
   IdleBehavior,
   PomSettings,
   PointerMode,
+  WanderTool,
 } from './pom/settings';
 import {
   BALL_COLORS,
@@ -104,7 +106,10 @@ async function initOverlayMode(): Promise<void> {
 
   function syncNativeToyCursor(): void {
     engine.setNativeToyCursorActive(
-      nativeToyCursorSupported && (settings.pointerMode === 'bone' || settings.pointerMode === 'ball'),
+      nativeToyCursorSupported &&
+        ((settings.companionMode === 'cursor' &&
+          (settings.pointerMode === 'bone' || settings.pointerMode === 'ball')) ||
+          (settings.companionMode === 'wander' && settings.wanderTool === 'toy')),
     );
   }
   syncNativeToyCursor();
@@ -252,6 +257,11 @@ async function initSettingsWindow(): Promise<void> {
   const modeSmooth3dBtn = document.getElementById('btn-mode-smooth3d') as HTMLButtonElement;
   const modeIllustratedBtn = document.getElementById('btn-mode-illustrated') as HTMLButtonElement;
   const cursorModeButtons = [modeNormalBtn, modeSmooth3dBtn, modeIllustratedBtn];
+  const companionModeRow = document.getElementById('companion-mode-row') as HTMLDivElement;
+  const txtCompanionMode = document.getElementById('txt-companion-mode') as HTMLSpanElement;
+  const btnCompanionCursor = document.getElementById('btn-companion-cursor') as HTMLButtonElement;
+  const btnCompanionWander = document.getElementById('btn-companion-wander') as HTMLButtonElement;
+  const companionModeButtons = [btnCompanionCursor, btnCompanionWander];
   const txtHotkey = document.getElementById('txt-hotkey') as HTMLSpanElement;
   const hotkeyPill = document.getElementById('hotkey-pill') as HTMLElement;
   const txtStartup = document.getElementById('txt-startup') as HTMLSpanElement;
@@ -259,11 +269,23 @@ async function initSettingsWindow(): Promise<void> {
 
   // Section 2: Toy & Size
   const txtSecToy = document.getElementById('txt-sec-toy') as HTMLHeadingElement;
+  const pointerModeRow = document.getElementById('pointer-mode-row') as HTMLDivElement;
   const ptrSystemBtn = document.getElementById('btn-ptr-system') as HTMLButtonElement;
   const ptrPetBtn = document.getElementById('btn-ptr-pet') as HTMLButtonElement;
   const ptrBallBtn = document.getElementById('btn-ptr-ball') as HTMLButtonElement;
   const ptrBoneBtn = document.getElementById('btn-ptr-bone') as HTMLButtonElement;
   const pointerModeButtons = [ptrSystemBtn, ptrPetBtn, ptrBallBtn, ptrBoneBtn];
+  const wanderOptions = document.getElementById('wander-options') as HTMLDivElement;
+  const txtWanderTool = document.getElementById('txt-wander-tool') as HTMLSpanElement;
+  const btnToolNormal = document.getElementById('btn-tool-normal') as HTMLButtonElement;
+  const btnToolToy = document.getElementById('btn-tool-toy') as HTMLButtonElement;
+  const btnToolGlove = document.getElementById('btn-tool-glove') as HTMLButtonElement;
+  const wanderToolButtons = [btnToolNormal, btnToolToy, btnToolGlove];
+  const txtWanderAvoid = document.getElementById('txt-wander-avoid') as HTMLLabelElement;
+  const valWanderAvoid = document.getElementById('val-wander-avoid') as HTMLSpanElement;
+  const rngWanderAvoid = document.getElementById('rng-wander-avoid') as HTMLInputElement;
+  const txtWindowPerch = document.getElementById('txt-window-perch') as HTMLSpanElement;
+  const chkWindowPerch = document.getElementById('chk-window-perch') as HTMLInputElement;
   const toyVisualOptions = document.getElementById('toy-visual-options') as HTMLDivElement;
   const txtToyColor = document.getElementById('txt-toy-color') as HTMLSpanElement;
   const swatchGroup = document.getElementById('swatch-group') as HTMLDivElement;
@@ -321,6 +343,9 @@ async function initSettingsWindow(): Promise<void> {
   const previewStatus = document.getElementById('preview-status') as HTMLSpanElement;
   const txtPreviewHint = document.getElementById('txt-preview-hint') as HTMLParagraphElement;
   const previewArena = document.getElementById('preview-arena') as HTMLDivElement;
+  const previewTargets = document.getElementById('preview-targets') as HTMLDivElement;
+  const sandboxHint = document.getElementById('sandbox-hint') as HTMLParagraphElement;
+  const mockWindow = document.getElementById('mock-window') as HTMLDivElement;
   const previewFx = document.getElementById('preview-fx') as HTMLCanvasElement;
   const previewPet = document.getElementById('preview-pet') as HTMLCanvasElement;
   const btnTestA = document.getElementById('btn-test-a') as HTMLButtonElement;
@@ -341,6 +366,26 @@ async function initSettingsWindow(): Promise<void> {
   const engine = new PomEngine(previewArena.clientWidth || 380, previewArena.clientHeight || 380, true);
   engine.setIdleAudioEnabled(false);
   let lastPreviewRenderTs = 0;
+
+  let mockX = 56;
+  let mockY = 162;
+
+  function syncMockWindowPlatform(shaken = false): void {
+    const isWander = settings.companionMode === 'wander' && settings.cursorMode !== 'normal';
+    if (!isWander) {
+      engine.setWanderPlatform(null, false);
+      return;
+    }
+    const arenaW = previewArena.clientWidth || 380;
+    const arenaH = previewArena.clientHeight || 380;
+    const winW = mockWindow.offsetWidth || 210;
+    const winH = mockWindow.offsetHeight || 106;
+    mockX = Math.max(12, Math.min(arenaW - winW - 12, mockX));
+    mockY = Math.max(72, Math.min(arenaH - winH - 48, mockY));
+    mockWindow.style.left = `${mockX}px`;
+    mockWindow.style.top = `${mockY}px`;
+    engine.setWanderPlatform({ x: mockX, y: mockY, width: winW, height: winH }, shaken);
+  }
 
   // Build 16 Trick Pills
   const trickButtons = new Map<ActionId, HTMLButtonElement>();
@@ -441,6 +486,15 @@ async function initSettingsWindow(): Promise<void> {
     cursorModeButtons.forEach((b) => {
       b.classList.toggle('is-active', (b.dataset.cursorMode as CursorMode) === settings.cursorMode);
     });
+    const isNormal = settings.cursorMode === 'normal';
+    const isWander = settings.companionMode === 'wander';
+    companionModeRow.hidden = isNormal;
+    txtCompanionMode.textContent = t.companionModeLabel;
+    btnCompanionCursor.textContent = t.modeCursor;
+    btnCompanionWander.textContent = t.modeWander;
+    companionModeButtons.forEach((b) => {
+      b.classList.toggle('is-active', (b.dataset.companionMode as CompanionMode) === settings.companionMode);
+    });
     txtHotkey.textContent = t.labelHotkey;
     hotkeyPill.textContent = formatHotkeyDisplay(settings.hotkey);
     txtStartup.textContent = t.labelRunAtStartup;
@@ -456,8 +510,25 @@ async function initSettingsWindow(): Promise<void> {
       b.classList.toggle('is-active', (b.dataset.pointerMode as PointerMode) === settings.pointerMode);
     });
 
-    const showToyVisuals = settings.pointerMode === 'ball' || settings.pointerMode === 'bone';
-    const showToyFollow = settings.pointerMode !== 'pet';
+    pointerModeRow.hidden = isWander;
+    wanderOptions.hidden = !isWander;
+    txtWanderTool.textContent = t.wanderToolLabel;
+    btnToolNormal.textContent = t.toolNormal;
+    btnToolToy.textContent = t.toolToy;
+    btnToolGlove.textContent = t.toolGlove;
+    wanderToolButtons.forEach((b) => {
+      b.classList.toggle('is-active', (b.dataset.wanderTool as WanderTool) === settings.wanderTool);
+    });
+    txtWanderAvoid.textContent = t.wanderAvoidLabel;
+    valWanderAvoid.textContent = `${settings.wanderAvoidRadius} px`;
+    rngWanderAvoid.value = String(settings.wanderAvoidRadius);
+    txtWindowPerch.textContent = t.windowPerchLabel;
+    chkWindowPerch.checked = settings.windowPerchEnabled;
+
+    const showToyVisuals = isWander
+      ? settings.wanderTool === 'toy'
+      : settings.pointerMode === 'ball' || settings.pointerMode === 'bone';
+    const showToyFollow = !isWander && settings.pointerMode !== 'pet';
     toyVisualOptions.hidden = !showToyVisuals;
     toyFollowOptions.hidden = !showToyFollow;
     txtToyColor.textContent = t.labelToyColor;
@@ -534,14 +605,25 @@ async function initSettingsWindow(): Promise<void> {
     btnTestReset.textContent = t.previewReset;
     txtClickCount.textContent = t.previewClicks(clickCount);
 
-    const isNormal = settings.cursorMode === 'normal';
-    const showOsCursor = isNormal || settings.pointerMode === 'system';
+    const showWanderSandbox = isWander && !isNormal;
+    previewTargets.hidden = showWanderSandbox;
+    sandboxHint.hidden = !showWanderSandbox;
+    sandboxHint.textContent = t.sandboxHint;
+    mockWindow.hidden = !showWanderSandbox;
+
+    const showOsCursor =
+      isNormal ||
+      (isWander ? settings.wanderTool !== 'toy' : settings.pointerMode === 'system');
     const previewCfg = getPreviewSettings(settings);
     previewArena.classList.toggle('is-normal', isNormal);
     previewArena.classList.toggle('is-os-cursor', showOsCursor);
+    if (!showWanderSandbox || settings.wanderTool !== 'glove') {
+      previewArena.classList.remove('is-glove-hover', 'is-glove-grabbing');
+    }
     previewPet.style.display = isNormal ? 'none' : 'block';
     previewPet.style.width = `${previewCfg.petSize}px`;
     previewPet.style.height = `${previewCfg.petSize}px`;
+    syncMockWindowPlatform(false);
 
     // Tricks Tab
     txtTricksTitle.textContent = t.tricksTitle;
@@ -611,6 +693,15 @@ async function initSettingsWindow(): Promise<void> {
       }
     });
   });
+  companionModeButtons.forEach((b) => {
+    b.addEventListener('click', () => {
+      const mode = b.dataset.companionMode as CompanionMode | undefined;
+      if (mode) {
+        settings.companionMode = mode;
+        persistAndSync();
+      }
+    });
+  });
   chkStartup.addEventListener('change', () => {
     settings.runAtStartup = chkStartup.checked;
     persistAndSync();
@@ -625,6 +716,26 @@ async function initSettingsWindow(): Promise<void> {
         persistAndSync();
       }
     });
+  });
+  wanderToolButtons.forEach((b) => {
+    b.addEventListener('click', () => {
+      const wt = b.dataset.wanderTool as WanderTool | undefined;
+      if (wt) {
+        settings.wanderTool = wt;
+        persistAndSync();
+      }
+    });
+  });
+  rngWanderAvoid.addEventListener('input', () => {
+    const val = Number(rngWanderAvoid.value);
+    settings.wanderAvoidRadius = Number.isFinite(val)
+      ? Math.min(200, Math.max(60, Math.round(val)))
+      : DEFAULT_SETTINGS.wanderAvoidRadius;
+    persistAndSync();
+  });
+  chkWindowPerch.addEventListener('change', () => {
+    settings.windowPerchEnabled = chkWindowPerch.checked;
+    persistAndSync();
   });
   rngPetSize.addEventListener('input', () => {
     settings.petSize = Number(rngPetSize.value) || DEFAULT_SETTINGS.petSize;
@@ -780,20 +891,145 @@ async function initSettingsWindow(): Promise<void> {
     reader.readAsDataURL(file);
   });
 
+  // Mock window drag & shake + Glove drag/pet state in Preview Arena
+  let isDraggingMock = false;
+  let mockDragOffsetX = 0;
+  let mockDragOffsetY = 0;
+  let shakeDir: -1 | 0 | 1 = 0;
+  let shakeAnchorX = 0;
+  let shakeReversals: number[] = [];
+
+  let glovePointerId: number | null = null;
+  let gloveDownX = 0;
+  let gloveDownY = 0;
+  let gloveMoved = false;
+
+  mockWindow.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || settings.companionMode !== 'wander' || settings.cursorMode === 'normal') {
+      return;
+    }
+    const arenaRect = previewArena.getBoundingClientRect();
+    const x = e.clientX - arenaRect.left;
+    const y = e.clientY - arenaRect.top;
+    const previewCfg = getPreviewSettings(settings);
+    if (settings.wanderTool === 'glove' && engine.isPointOnPet(x, y, previewCfg.petSize)) {
+      return;
+    }
+    e.stopPropagation();
+    isDraggingMock = true;
+    mockDragOffsetX = x - mockX;
+    mockDragOffsetY = y - mockY;
+    shakeDir = 0;
+    shakeAnchorX = mockX;
+    shakeReversals = [];
+    mockWindow.classList.add('is-dragging');
+    mockWindow.setPointerCapture(e.pointerId);
+  });
+
+  mockWindow.addEventListener('pointermove', (e) => {
+    if (!isDraggingMock) return;
+    e.stopPropagation();
+    const arenaRect = previewArena.getBoundingClientRect();
+    const winW = mockWindow.offsetWidth || 210;
+    const winH = mockWindow.offsetHeight || 106;
+    const nextX = Math.max(12, Math.min(arenaRect.width - winW - 12, e.clientX - arenaRect.left - mockDragOffsetX));
+    const nextY = Math.max(72, Math.min(arenaRect.height - winH - 48, e.clientY - arenaRect.top - mockDragOffsetY));
+
+    const now = performance.now();
+    let shaken = false;
+    if (shakeDir === 0) {
+      if (Math.abs(nextX - shakeAnchorX) >= 16) {
+        shakeDir = nextX > shakeAnchorX ? 1 : -1;
+        shakeAnchorX = nextX;
+      }
+    } else if (
+      (shakeDir === 1 && nextX < shakeAnchorX - 16) ||
+      (shakeDir === -1 && nextX > shakeAnchorX + 16)
+    ) {
+      shakeDir = (shakeDir === 1 ? -1 : 1);
+      shakeAnchorX = nextX;
+      shakeReversals.push(now);
+      shakeReversals = shakeReversals.filter((ts) => now - ts <= 500);
+      if (shakeReversals.length >= 3) {
+        shaken = true;
+        shakeReversals = [];
+      }
+    } else if (
+      (shakeDir === 1 && nextX > shakeAnchorX) ||
+      (shakeDir === -1 && nextX < shakeAnchorX)
+    ) {
+      shakeAnchorX = nextX;
+    }
+
+    mockX = nextX;
+    mockY = nextY;
+    syncMockWindowPlatform(shaken);
+  });
+
+  function stopMockWindowDrag(pointerId?: number): void {
+    if (!isDraggingMock) return;
+    isDraggingMock = false;
+    mockWindow.classList.remove('is-dragging');
+    if (pointerId !== undefined && mockWindow.hasPointerCapture(pointerId)) {
+      mockWindow.releasePointerCapture(pointerId);
+    }
+  }
+
+  mockWindow.addEventListener('pointerup', (e) => stopMockWindowDrag(e.pointerId));
+  mockWindow.addEventListener('pointercancel', (e) => stopMockWindowDrag(e.pointerId));
+
   // Interactive Preview Arena Events
   previewArena.addEventListener('pointerenter', (e) => {
     const r = previewArena.getBoundingClientRect();
     engine.resize(r.width, r.height);
     engine.onPointerEnter(e.clientX - r.left, e.clientY - r.top, settings.pointerMode);
+    syncMockWindowPlatform(false);
   });
   previewArena.addEventListener('pointermove', (e) => {
     const r = previewArena.getBoundingClientRect();
-    engine.onPointerMove(e.clientX - r.left, e.clientY - r.top);
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    engine.onPointerMove(x, y);
+
+    if (settings.companionMode === 'wander' && settings.wanderTool === 'glove' && settings.cursorMode !== 'normal') {
+      if (glovePointerId !== null) {
+        if (Math.hypot(x - gloveDownX, y - gloveDownY) > 5) {
+          gloveMoved = true;
+        }
+        engine.moveGloveDrag(x, y);
+      } else {
+        const previewCfg = getPreviewSettings(settings);
+        previewArena.classList.toggle('is-glove-hover', engine.isPointOnPet(x, y, previewCfg.petSize));
+      }
+    }
   });
   previewArena.addEventListener('pointerleave', () => {
+    previewArena.classList.remove('is-glove-hover');
     engine.onPointerLeave(settings.pointerMode);
   });
   previewArena.addEventListener('pointerdown', (e) => {
+    if (settings.companionMode === 'wander') {
+      if (settings.wanderTool === 'glove' && e.button === 0 && settings.cursorMode !== 'normal') {
+        const r = previewArena.getBoundingClientRect();
+        const x = e.clientX - r.left;
+        const y = e.clientY - r.top;
+        const previewCfg = getPreviewSettings(settings);
+        if (engine.isPointOnPet(x, y, previewCfg.petSize)) {
+          glovePointerId = e.pointerId;
+          gloveDownX = x;
+          gloveDownY = y;
+          gloveMoved = false;
+          previewArena.classList.add('is-glove-grabbing');
+          previewArena.setPointerCapture(e.pointerId);
+          engine.startGloveDrag(x, y);
+        }
+        return;
+      }
+      if (settings.wanderTool !== 'toy') {
+        return;
+      }
+    }
+
     if (e.button === 0) engine.onLeftClick();
     else if (e.button === 1) {
       e.preventDefault();
@@ -802,6 +1038,22 @@ async function initSettingsWindow(): Promise<void> {
       engine.onRightClick();
     }
   });
+  function endArenaGlovePointer(e: PointerEvent): void {
+    if (glovePointerId === null || e.pointerId !== glovePointerId) return;
+    glovePointerId = null;
+    previewArena.classList.remove('is-glove-grabbing');
+    if (previewArena.hasPointerCapture(e.pointerId)) {
+      previewArena.releasePointerCapture(e.pointerId);
+    }
+    engine.endGloveDrag();
+    if (!gloveMoved) {
+      const r = previewArena.getBoundingClientRect();
+      unlockAudio();
+      engine.petWithGlove(e.clientX - r.left, e.clientY - r.top, settings);
+    }
+  }
+  previewArena.addEventListener('pointerup', endArenaGlovePointer);
+  previewArena.addEventListener('pointercancel', endArenaGlovePointer);
   previewArena.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
@@ -853,6 +1105,7 @@ async function initSettingsWindow(): Promise<void> {
   window.addEventListener('resize', () => {
     if (activeTab === 'settings') {
       engine.resize(previewArena.clientWidth || 380, previewArena.clientHeight || 380);
+      syncMockWindowPlatform(false);
     }
   });
 
@@ -896,7 +1149,11 @@ async function initSettingsWindow(): Promise<void> {
 
         let statusStr = t.actions[engine.action];
         if (engine.isChewingToy) {
-          statusStr = settings.pointerMode === 'bone' ? t.statusChewing : t.statusPlayingToy;
+          const isBone =
+            settings.companionMode === 'wander'
+              ? settings.pointerMode !== 'ball'
+              : settings.pointerMode === 'bone';
+          statusStr = isBone ? t.statusChewing : t.statusPlayingToy;
         }
         if (statusStr !== lastStatusText) {
           lastStatusText = statusStr;

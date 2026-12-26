@@ -12,6 +12,16 @@ export interface UiStrings {
   modeNormal: string;
   modeSmooth3d: string;
   modeIllustrated: string;
+  companionModeLabel: string;
+  modeCursor: string;
+  modeWander: string;
+  wanderToolLabel: string;
+  toolNormal: string;
+  toolToy: string;
+  toolGlove: string;
+  wanderAvoidLabel: string;
+  windowPerchLabel: string;
+  sandboxHint: string;
   ptrSystem: string;
   ptrPet: string;
   ptrBall: string;
@@ -67,6 +77,16 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     modeNormal: 'Chuột thường',
     modeSmooth3d: 'Cún 3D',
     modeIllustrated: 'Cún 2D',
+    companionModeLabel: 'Chế độ đồng hành',
+    modeCursor: 'Đuổi con trỏ',
+    modeWander: 'Tự chơi góc máy',
+    wanderToolLabel: 'Dụng cụ tương tác',
+    toolNormal: 'Bình thường',
+    toolToy: 'Cầm đồ chơi',
+    toolGlove: 'Găng tay',
+    wanderAvoidLabel: 'Khoảng cách né chuột',
+    windowPerchLabel: 'Đậu lên nóc cửa sổ',
+    sandboxHint: 'Kéo hoặc lắc thanh cửa sổ giả lập để thử đậu nóc & rơi lăn; chọn Găng tay để bế cún.',
     ptrSystem: 'Mũi tên thật',
     ptrPet: 'Cún làm trỏ',
     ptrBall: 'Quả bóng',
@@ -137,6 +157,16 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     modeNormal: 'Standard',
     modeSmooth3d: '3D Pup',
     modeIllustrated: '2D Pup',
+    companionModeLabel: 'Companion mode',
+    modeCursor: 'Follow cursor',
+    modeWander: 'Corner wander',
+    wanderToolLabel: 'Interaction tool',
+    toolNormal: 'Normal',
+    toolToy: 'Toy lure',
+    toolGlove: 'Glove',
+    wanderAvoidLabel: 'Avoidance radius',
+    windowPerchLabel: 'Perch on window top',
+    sandboxHint: 'Drag or shake the mock window bar to test perching & tumble; use Glove to pick up.',
     ptrSystem: 'OS Cursor',
     ptrPet: 'Pet Cursor',
     ptrBall: 'Ball',

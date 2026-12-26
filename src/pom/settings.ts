@@ -2,6 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Lang } from './i18n';
 
 export type CursorMode = 'normal' | 'smooth3d' | 'illustrated';
+export type CompanionMode = 'cursor' | 'wander';
+export type WanderTool = 'normal' | 'toy' | 'glove';
 export type PointerMode = 'system' | 'pet' | 'ball' | 'bone';
 export type IdleBehavior = 'playful' | 'calm' | 'awake';
 
@@ -17,6 +19,10 @@ export const MAX_CUSTOM_SOUND_NAME_LEN = 80;
 export interface PomSettings {
   lang: Lang;
   cursorMode: CursorMode;
+  companionMode: CompanionMode;
+  wanderTool: WanderTool;
+  wanderAvoidRadius: number;
+  windowPerchEnabled: boolean;
   pointerMode: PointerMode;
   ballColor: BallColor;
   boneColor: BoneColor;
@@ -40,6 +46,10 @@ export interface PomSettings {
 export const DEFAULT_SETTINGS: PomSettings = {
   lang: 'vi',
   cursorMode: 'illustrated',
+  companionMode: 'cursor',
+  wanderTool: 'normal',
+  wanderAvoidRadius: 110,
+  windowPerchEnabled: true,
   pointerMode: 'bone',
   ballColor: '#C8EB4A',
   boneColor: '#FFE8A3',
@@ -106,6 +116,20 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
   if (merged.cursorMode !== 'normal' && merged.cursorMode !== 'smooth3d' && merged.cursorMode !== 'illustrated') {
     merged.cursorMode = DEFAULT_SETTINGS.cursorMode;
   }
+  if (merged.companionMode !== 'cursor' && merged.companionMode !== 'wander') {
+    merged.companionMode = DEFAULT_SETTINGS.companionMode;
+  }
+  if (merged.wanderTool !== 'normal' && merged.wanderTool !== 'toy' && merged.wanderTool !== 'glove') {
+    merged.wanderTool = DEFAULT_SETTINGS.wanderTool;
+  }
+  const rawAvoidRadius = Number(merged.wanderAvoidRadius);
+  merged.wanderAvoidRadius = Number.isFinite(rawAvoidRadius)
+    ? Math.min(200, Math.max(60, Math.round(rawAvoidRadius)))
+    : DEFAULT_SETTINGS.wanderAvoidRadius;
+  merged.windowPerchEnabled =
+    typeof merged.windowPerchEnabled === 'boolean'
+      ? merged.windowPerchEnabled
+      : DEFAULT_SETTINGS.windowPerchEnabled;
   if (
     merged.pointerMode !== 'system' &&
     merged.pointerMode !== 'pet' &&

@@ -15,6 +15,22 @@ fn default_sound_volume() -> f64 {
     1.5
 }
 
+fn default_companion_mode() -> String {
+    "cursor".to_string()
+}
+
+fn default_wander_tool() -> String {
+    "normal".to_string()
+}
+
+fn default_wander_avoid_radius() -> f64 {
+    110.0
+}
+
+fn default_window_perch_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -42,6 +58,14 @@ pub struct AppSettings {
     pub custom_sound_data_url: Option<String>,
     pub run_at_startup: bool,
     pub hotkey: String,
+    #[serde(default = "default_companion_mode")]
+    pub companion_mode: String,
+    #[serde(default = "default_wander_tool")]
+    pub wander_tool: String,
+    #[serde(default = "default_wander_avoid_radius")]
+    pub wander_avoid_radius: f64,
+    #[serde(default = "default_window_perch_enabled")]
+    pub window_perch_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -67,6 +91,10 @@ impl Default for AppSettings {
             custom_sound_data_url: None,
             run_at_startup: true,
             hotkey: "CommandOrControl+Shift+P".to_string(),
+            companion_mode: default_companion_mode(),
+            wander_tool: default_wander_tool(),
+            wander_avoid_radius: default_wander_avoid_radius(),
+            window_perch_enabled: default_window_perch_enabled(),
         }
     }
 }
@@ -106,6 +134,20 @@ pub fn sanitize_settings(settings: &mut AppSettings) {
             settings.custom_sound_data_url = None;
             settings.custom_sound_name = None;
         }
+    }
+
+    if !matches!(settings.companion_mode.as_str(), "cursor" | "wander") {
+        settings.companion_mode = default_companion_mode();
+    }
+
+    if !matches!(settings.wander_tool.as_str(), "normal" | "toy" | "glove") {
+        settings.wander_tool = default_wander_tool();
+    }
+
+    if !settings.wander_avoid_radius.is_finite() {
+        settings.wander_avoid_radius = default_wander_avoid_radius();
+    } else {
+        settings.wander_avoid_radius = settings.wander_avoid_radius.clamp(60.0, 200.0);
     }
 }
 
@@ -245,6 +287,10 @@ mod tests {
         assert_eq!(parsed.sound_volume, 1.5);
         assert_eq!(parsed.custom_sound_name, None);
         assert_eq!(parsed.custom_sound_data_url, None);
+        assert_eq!(parsed.companion_mode, "cursor");
+        assert_eq!(parsed.wander_tool, "normal");
+        assert_eq!(parsed.wander_avoid_radius, 110.0);
+        assert!(parsed.window_perch_enabled);
     }
 
     #[test]
@@ -367,6 +413,79 @@ mod tests {
             };
             sanitize_settings(&mut s);
             assert_eq!(s.idle_behavior, "playful");
+        }
+    }
+
+    #[test]
+    fn wander_fields_deserialize_camel_case_and_sanitize() {
+        let json = r#"{
+            "companionMode": "wander",
+            "wanderTool": "glove",
+            "wanderAvoidRadius": 145.5,
+            "windowPerchEnabled": false
+        }"#;
+        let mut parsed: AppSettings = serde_json::from_str(json).expect("deserialize wander json");
+        sanitize_settings(&mut parsed);
+        assert_eq!(parsed.companion_mode, "wander");
+        assert_eq!(parsed.wander_tool, "glove");
+        assert_eq!(parsed.wander_avoid_radius, 145.5);
+        assert!(!parsed.window_perch_enabled);
+
+        for mode in ["cursor", "wander"] {
+            let mut s = AppSettings {
+                companion_mode: mode.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.companion_mode, mode);
+        }
+        for invalid in ["", "roam", "desktop"] {
+            let mut s = AppSettings {
+                companion_mode: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.companion_mode, "cursor");
+        }
+
+        for tool in ["normal", "toy", "glove"] {
+            let mut s = AppSettings {
+                wander_tool: tool.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_tool, tool);
+        }
+        for invalid in ["", "ball", "bone", "hand"] {
+            let mut s = AppSettings {
+                wander_tool: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_tool, "normal");
+        }
+
+        let mut low = AppSettings {
+            wander_avoid_radius: 10.0,
+            ..Default::default()
+        };
+        sanitize_settings(&mut low);
+        assert_eq!(low.wander_avoid_radius, 60.0);
+
+        let mut high = AppSettings {
+            wander_avoid_radius: 400.0,
+            ..Default::default()
+        };
+        sanitize_settings(&mut high);
+        assert_eq!(high.wander_avoid_radius, 200.0);
+
+        for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid = AppSettings {
+                wander_avoid_radius: non_finite,
+                ..Default::default()
+            };
+            sanitize_settings(&mut invalid);
+            assert_eq!(invalid.wander_avoid_radius, 110.0);
         }
     }
 }

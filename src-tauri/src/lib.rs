@@ -45,15 +45,32 @@ fn show_settings_window(app: &AppHandle) {
     }
 }
 
+fn resolve_native_pointer_mode(settings: &AppSettings) -> &str {
+    if settings.companion_mode == "wander" {
+        if settings.wander_tool == "toy" {
+            if settings.pointer_mode == "ball" || settings.pointer_mode == "bone" {
+                settings.pointer_mode.as_str()
+            } else {
+                "bone"
+            }
+        } else {
+            "system"
+        }
+    } else {
+        settings.pointer_mode.as_str()
+    }
+}
+
 fn sync_native_cursor(settings: &AppSettings) {
-    let toy_color = if settings.pointer_mode == "ball" {
+    let pointer_mode = resolve_native_pointer_mode(settings);
+    let toy_color = if pointer_mode == "ball" {
         &settings.ball_color
     } else {
         &settings.bone_color
     };
     win_cursor::sync_windows_cursor(
         &settings.cursor_mode,
-        &settings.pointer_mode,
+        pointer_mode,
         toy_color,
         settings.toy_size as f64,
     );
@@ -332,4 +349,41 @@ pub fn run() {
             win_cursor::restore_system_cursors();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_native_pointer_mode_respects_companion_mode_and_wander_tool() {
+        let mut s = AppSettings::default();
+        assert_eq!(resolve_native_pointer_mode(&s), "bone");
+
+        s.pointer_mode = "ball".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "ball");
+
+        s.pointer_mode = "system".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "system");
+
+        s.companion_mode = "wander".to_string();
+        s.wander_tool = "normal".to_string();
+        s.pointer_mode = "ball".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "system");
+
+        s.wander_tool = "glove".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "system");
+
+        s.wander_tool = "toy".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "ball");
+
+        s.pointer_mode = "bone".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "bone");
+
+        s.pointer_mode = "system".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "bone");
+
+        s.pointer_mode = "pet".to_string();
+        assert_eq!(resolve_native_pointer_mode(&s), "bone");
+    }
 }

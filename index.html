@@ -43,6 +43,14 @@
               <button type="button" id="btn-mode-illustrated" class="seg-btn is-active" data-cursor-mode="illustrated">Cún 2D</button>
             </div>
 
+            <div id="companion-mode-row" class="companion-mode-row">
+              <span id="txt-companion-mode" class="row-label">Chế độ đồng hành</span>
+              <div id="seg-companion" class="segmented seg-full seg-2" role="group" aria-label="Companion Mode">
+                <button type="button" id="btn-companion-cursor" class="seg-btn is-active" data-companion-mode="cursor">Đuổi con trỏ</button>
+                <button type="button" id="btn-companion-wander" class="seg-btn" data-companion-mode="wander">Tự chơi góc máy</button>
+              </div>
+            </div>
+
             <div class="setting-row">
               <span id="txt-hotkey" class="row-label">Phím tắt nhanh</span>
               <kbd id="hotkey-pill" class="hotkey-pill tabular-nums">⌘⇧P</kbd>
@@ -60,11 +68,40 @@
           <!-- Card 2: Toy & Size -->
           <section class="card">
             <h2 id="txt-sec-toy" class="card-title">Đồ chơi &amp; Kích thước</h2>
-            <div id="seg-pointer" class="segmented seg-full seg-4" role="group" aria-label="Pointer Mode">
-              <button type="button" id="btn-ptr-system" class="seg-btn" data-pointer-mode="system" data-pointer="system">Mũi tên thật</button>
-              <button type="button" id="btn-ptr-pet" class="seg-btn" data-pointer-mode="pet" data-pointer="pet">Cún làm trỏ</button>
-              <button type="button" id="btn-ptr-ball" class="seg-btn" data-pointer-mode="ball" data-pointer="ball">Quả bóng</button>
-              <button type="button" id="btn-ptr-bone" class="seg-btn is-active" data-pointer-mode="bone" data-pointer="bone">Khúc xương</button>
+            <div id="pointer-mode-row">
+              <div id="seg-pointer" class="segmented seg-full seg-4" role="group" aria-label="Pointer Mode">
+                <button type="button" id="btn-ptr-system" class="seg-btn" data-pointer-mode="system" data-pointer="system">Mũi tên thật</button>
+                <button type="button" id="btn-ptr-pet" class="seg-btn" data-pointer-mode="pet" data-pointer="pet">Cún làm trỏ</button>
+                <button type="button" id="btn-ptr-ball" class="seg-btn" data-pointer-mode="ball" data-pointer="ball">Quả bóng</button>
+                <button type="button" id="btn-ptr-bone" class="seg-btn is-active" data-pointer-mode="bone" data-pointer="bone">Khúc xương</button>
+              </div>
+            </div>
+
+            <div id="wander-options" class="wander-options" hidden>
+              <div class="wander-tool-row">
+                <span id="txt-wander-tool" class="row-label">Dụng cụ tương tác</span>
+                <div id="seg-wander-tool" class="segmented seg-full" role="group" aria-label="Interaction Tool">
+                  <button type="button" id="btn-tool-normal" class="seg-btn is-active" data-wander-tool="normal">Bình thường</button>
+                  <button type="button" id="btn-tool-toy" class="seg-btn" data-wander-tool="toy">Cầm đồ chơi</button>
+                  <button type="button" id="btn-tool-glove" class="seg-btn" data-wander-tool="glove">Găng tay</button>
+                </div>
+              </div>
+
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label id="txt-wander-avoid" class="row-label" for="rng-wander-avoid">Khoảng cách né chuột</label>
+                  <span id="val-wander-avoid" class="val-pill tabular-nums">110 px</span>
+                </div>
+                <input id="rng-wander-avoid" class="range-input" type="range" min="60" max="200" step="5" value="110" />
+              </div>
+
+              <label class="setting-row toggle-row" for="chk-window-perch">
+                <span id="txt-window-perch" class="row-label">Đậu lên nóc cửa sổ</span>
+                <span class="switch">
+                  <input id="chk-window-perch" type="checkbox" checked />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
             </div>
 
             <div id="toy-visual-options" class="toy-visual-options">
@@ -214,11 +251,31 @@
             <p id="txt-preview-hint" class="preview-hint">Di chuyển, bấm trái/phải, cuộn chuột (Lăn) hoặc lắc nhanh (Xoay)</p>
 
             <div id="preview-arena" class="preview-arena">
-              <div class="preview-targets">
+              <div id="preview-targets" class="preview-targets">
                 <button type="button" id="btn-test-a" class="target-btn">Thử bấm A</button>
                 <button type="button" id="btn-test-b" class="target-btn">Thử bấm B</button>
                 <button type="button" id="btn-test-reset" class="target-btn target-reset">Đặt lại</button>
                 <span id="txt-click-count" class="click-pill tabular-nums">Đã bấm: 0</span>
+              </div>
+
+              <p id="sandbox-hint" class="sandbox-hint" hidden>Kéo hoặc lắc thanh cửa sổ giả lập để thử đậu nóc &amp; rơi lăn; chọn Găng tay để bế cún.</p>
+
+              <div id="mock-window" class="mock-window" hidden>
+                <div class="mock-window-bar">
+                  <div class="mock-dots" aria-hidden="true">
+                    <span class="mock-dot mock-dot-red"></span>
+                    <span class="mock-dot mock-dot-amber"></span>
+                    <span class="mock-dot mock-dot-green"></span>
+                  </div>
+                  <div class="mock-tabs" aria-hidden="true">
+                    <span class="mock-tab is-active"></span>
+                    <span class="mock-tab"></span>
+                  </div>
+                </div>
+                <div class="mock-window-body" aria-hidden="true">
+                  <span class="mock-line w-70"></span>
+                  <span class="mock-line w-45"></span>
+                </div>
               </div>
 
               <canvas id="preview-fx" class="preview-fx" aria-hidden="true"></canvas>
