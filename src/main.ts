@@ -211,6 +211,33 @@ async function initOverlayMode(): Promise<void> {
       }
     });
 
+    void listen<{ x: number; y: number }>('call-pet', ({ payload }) => {
+      if (
+        payload &&
+        typeof payload.x === 'number' &&
+        typeof payload.y === 'number' &&
+        settings.cursorMode !== 'normal'
+      ) {
+        unlockAudio();
+        engine.callPetTo(payload.x, payload.y, settings);
+      }
+    });
+
+    void listen<string>('wander-tool-toast', ({ payload }) => {
+      const t = UI_STRINGS[settings.lang];
+      const label =
+        payload === 'toy'
+          ? t.toastToy
+          : payload === 'glove'
+            ? t.toastGlove
+            : payload === 'normal'
+              ? t.toastNormal
+              : null;
+      if (label) {
+        engine.showToolToast(label);
+      }
+    });
+
     void listen<Partial<PomSettings>>('settings-updated', ({ payload }) => {
       if (payload && typeof payload === 'object') {
         settings = clampSettings({ ...settings, ...payload });
@@ -566,8 +593,8 @@ async function initSettingsWindow(): Promise<void> {
   function formatHotkeyDisplay(hk: string): string {
     const isMac = /Mac|iPhone|iPad/i.test(navigator.platform);
     return hk
-      .replace('CommandOrControl+', isMac ? '⌘⇧' : 'Ctrl+')
-      .replace('Shift+', isMac ? '' : 'Shift+');
+      .replace('CommandOrControl+', isMac ? '⌘' : 'Ctrl+')
+      .replace('Shift+', isMac ? '⇧' : 'Shift+');
   }
 
   function syncUi(): void {

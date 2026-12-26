@@ -19,6 +19,11 @@ export interface UiStrings {
   toolNormal: string;
   toolToy: string;
   toolGlove: string;
+  toastNormal: string;
+  toastToy: string;
+  toastGlove: string;
+  petHeart: string;
+  petWoof: string;
   wanderAvoidLabel: string;
   windowPerchLabel: string;
   sandboxHint: string;
@@ -79,11 +84,16 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     modeIllustrated: 'Cún 2D',
     companionModeLabel: 'Chế độ đồng hành',
     modeCursor: 'Đuổi con trỏ',
-    modeWander: 'Tự chơi góc máy',
+    modeWander: 'Tự chơi trên màn',
     wanderToolLabel: 'Dụng cụ tương tác',
     toolNormal: 'Bình thường',
     toolToy: 'Cầm đồ chơi',
     toolGlove: 'Găng tay',
+    toastNormal: 'Né chuột',
+    toastToy: 'Đồ chơi!',
+    toastGlove: 'Găng tay!',
+    petHeart: '♥',
+    petWoof: 'Woof!',
     wanderAvoidLabel: 'Khoảng cách né chuột',
     windowPerchLabel: 'Đậu lên nóc cửa sổ',
     sandboxHint: 'Kéo hoặc lắc thanh cửa sổ giả lập để thử đậu nóc & rơi lăn; chọn Găng tay để bế cún.',
@@ -159,11 +169,16 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     modeIllustrated: '2D Pup',
     companionModeLabel: 'Companion mode',
     modeCursor: 'Follow cursor',
-    modeWander: 'Corner wander',
+    modeWander: 'Desktop wander',
     wanderToolLabel: 'Interaction tool',
     toolNormal: 'Normal',
     toolToy: 'Toy lure',
     toolGlove: 'Glove',
+    toastNormal: 'Avoid mode',
+    toastToy: 'Toy lure!',
+    toastGlove: 'Glove mode!',
+    petHeart: '♥',
+    petWoof: 'Woof!',
     wanderAvoidLabel: 'Avoidance radius',
     windowPerchLabel: 'Perch on window top',
     sandboxHint: 'Drag or shake the mock window bar to test perching & tumble; use Glove to pick up.',
