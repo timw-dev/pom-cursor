@@ -136,10 +136,31 @@ async function initOverlayMode(): Promise<void> {
     displayId?: number;
   }
 
+  interface WindowRectPayload {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    shaken: boolean;
+    visible: boolean;
+  }
+
   let prevLeft = false;
   let prevRight = false;
   let prevMiddle = false;
   let lastDisplayId: number | null = null;
+  let overlayInteractive = false;
+  let isOverlayGloveDragging = false;
+  let gloveDragMoved = false;
+  let gloveDownPos = { x: 0, y: 0 };
+
+  function syncOverlayInteractive(next: boolean): void {
+    if (next === overlayInteractive) return;
+    overlayInteractive = next;
+    if (isTauri()) {
+      void invoke('set_overlay_interactive', { interactive: next }).catch(() => {});
+    }
+  }
 
   if (isTauri()) {
     void listen<NativeMousePayload>('mouse-state', ({ payload }) => {
@@ -156,6 +177,16 @@ async function initOverlayMode(): Promise<void> {
         lastDisplayId = payload.displayId;
       }
 
+      if (
+        settings.companionMode === 'wander' &&
+        settings.wanderTool === 'glove' &&
+        settings.cursorMode !== 'normal'
+      ) {
+        const hoverPet =
+          isOverlayGloveDragging || engine.isPointOnPet(payload.x, payload.y, settings.petSize);
+        syncOverlayInteractive(hoverPet);
+      }
+
       engine.onPointerMove(payload.x, payload.y);
       if (payload.doubleClick) engine.onDoubleClick(settings);
       else if (payload.left && !prevLeft) engine.onLeftClick();
@@ -169,11 +200,36 @@ async function initOverlayMode(): Promise<void> {
       prevMiddle = Boolean(payload.middle);
     });
 
+    void listen<WindowRectPayload>('window-rect', ({ payload }) => {
+      if (settings.companionMode === 'wander' && settings.windowPerchEnabled && payload.visible) {
+        engine.setWanderPlatform(
+          { x: payload.x, y: payload.y, width: payload.width, height: payload.height },
+          payload.shaken,
+        );
+      } else {
+        engine.setWanderPlatform(null, false);
+      }
+    });
+
     void listen<Partial<PomSettings>>('settings-updated', ({ payload }) => {
       if (payload && typeof payload === 'object') {
         settings = clampSettings({ ...settings, ...payload });
         setCustomSound(settings.customSoundDataUrl);
         syncNativeToyCursor();
+        if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
+          engine.setWanderPlatform(null, false);
+        }
+        if (
+          settings.companionMode !== 'wander' ||
+          settings.wanderTool !== 'glove' ||
+          settings.cursorMode === 'normal'
+        ) {
+          if (isOverlayGloveDragging) {
+            engine.endGloveDrag();
+          }
+          isOverlayGloveDragging = false;
+          syncOverlayInteractive(false);
+        }
         lastOverlayRenderTs = 0;
       }
     });
@@ -188,6 +244,61 @@ async function initOverlayMode(): Promise<void> {
     });
     window.addEventListener('wheel', (e) => engine.onWheel(e.deltaY), { passive: true });
   }
+
+  window.addEventListener('pointerdown', (e) => {
+    if (
+      settings.companionMode !== 'wander' ||
+      settings.wanderTool !== 'glove' ||
+      settings.cursorMode === 'normal' ||
+      e.button !== 0
+    ) {
+      return;
+    }
+    if (engine.isPointOnPet(e.clientX, e.clientY, settings.petSize)) {
+      unlockAudio();
+      isOverlayGloveDragging = true;
+      gloveDragMoved = false;
+      gloveDownPos = { x: e.clientX, y: e.clientY };
+      engine.startGloveDrag(e.clientX, e.clientY);
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (
+      !isOverlayGloveDragging ||
+      settings.companionMode !== 'wander' ||
+      settings.wanderTool !== 'glove'
+    ) {
+      return;
+    }
+    if (Math.hypot(e.clientX - gloveDownPos.x, e.clientY - gloveDownPos.y) > 4) {
+      gloveDragMoved = true;
+    }
+    engine.moveGloveDrag(e.clientX, e.clientY);
+  });
+
+  function endOverlayGloveDrag(e: PointerEvent): void {
+    if (!isOverlayGloveDragging) return;
+    engine.endGloveDrag();
+    if (
+      !gloveDragMoved &&
+      settings.companionMode === 'wander' &&
+      settings.wanderTool === 'glove'
+    ) {
+      unlockAudio();
+      engine.petWithGlove(e.clientX, e.clientY, settings);
+    }
+    isOverlayGloveDragging = false;
+    syncOverlayInteractive(
+      settings.companionMode === 'wander' &&
+        settings.wanderTool === 'glove' &&
+        settings.cursorMode !== 'normal' &&
+        engine.isPointOnPet(e.clientX, e.clientY, settings.petSize),
+    );
+  }
+
+  window.addEventListener('pointerup', endOverlayGloveDrag);
+  window.addEventListener('pointercancel', endOverlayGloveDrag);
 
   let lastTs = performance.now();
 

@@ -338,8 +338,40 @@ mod platform {
         }
     }
 
+    unsafe fn apply_ns_window_ignores_mouse(window: &WebviewWindow, ignores: bool) {
+        let Some(ns_win) = ns_window_ptr(window) else {
+            return;
+        };
+        let sel_ignores_mouse = sel_registerName(b"setIgnoresMouseEvents:\0".as_ptr().cast());
+        let msg_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        msg_bool(ns_win, sel_ignores_mouse, ignores);
+    }
+
+    pub fn set_macos_overlay_ignores_mouse(window: &WebviewWindow, ignores: bool) {
+        unsafe {
+            if pthread_main_np() != 0 {
+                apply_ns_window_ignores_mouse(window, ignores);
+            } else {
+                let win = window.clone();
+                if let Err(e) = window.run_on_main_thread(move || {
+                    apply_ns_window_ignores_mouse(&win, ignores);
+                }) {
+                    eprintln!(
+                        "[pom-cursor] set_macos_overlay_ignores_mouse run_on_main_thread failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
     pub fn main_display_bounds() -> CGRect {
         unsafe { CGDisplayBounds(CGMainDisplayID()) }
+    }
+
+    pub fn active_display_bounds_for_point(x: f64, y: f64) -> CGRect {
+        let (_id, rect) = display_for_point(x, y);
+        rect
     }
 
     fn rect_contains(rect: &CGRect, x: f64, y: f64) -> bool {
@@ -699,7 +731,8 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 pub use platform::{
-    configure_macos_overlay_window, main_display_bounds, set_macos_overlay_frame,
+    active_display_bounds_for_point, configure_macos_overlay_window, main_display_bounds,
+    set_macos_overlay_frame, set_macos_overlay_ignores_mouse, CGPoint, CGRect, CGSize,
 };
 
 #[allow(dead_code)]

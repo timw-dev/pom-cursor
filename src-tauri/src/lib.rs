@@ -1,26 +1,46 @@
 mod mouse;
 mod settings;
 mod win_cursor;
+mod window_tracker;
 
 use settings::{
     load_settings_file, sanitize_settings, save_settings_file, set_startup_enabled, AppSettings,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(not(target_os = "macos"))]
 use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-struct SharedState {
-    settings: Mutex<AppSettings>,
-    last_pet_mode: Mutex<String>,
+#[derive(Clone)]
+pub struct SharedState {
+    settings: Arc<Mutex<AppSettings>>,
+    last_pet_mode: Arc<Mutex<String>>,
 }
 
-fn apply_overlay_visibility(app: &AppHandle, cursor_mode: &str) {
+fn should_force_overlay_ignore(settings: &AppSettings) -> bool {
+    settings.companion_mode != "wander"
+        || settings.wander_tool != "glove"
+        || settings.cursor_mode == "normal"
+}
+
+fn set_overlay_ignores_mouse(overlay: &WebviewWindow, ignores: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        mouse::set_macos_overlay_ignores_mouse(overlay, ignores);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = overlay.set_ignore_cursor_events(ignores);
+    }
+}
+
+fn apply_overlay_visibility(app: &AppHandle, settings: &AppSettings) {
     if let Some(overlay) = app.get_webview_window("overlay") {
-        if cursor_mode == "normal" {
+        if settings.cursor_mode == "normal" {
+            set_overlay_ignores_mouse(&overlay, true);
             let _ = overlay.hide();
         } else {
             #[cfg(target_os = "macos")]
@@ -32,6 +52,9 @@ fn apply_overlay_visibility(app: &AppHandle, cursor_mode: &str) {
                 let _ = overlay.show();
                 let _ = overlay.set_ignore_cursor_events(true);
                 let _ = overlay.set_always_on_top(true);
+            }
+            if should_force_overlay_ignore(settings) {
+                set_overlay_ignores_mouse(&overlay, true);
             }
         }
     }
@@ -86,7 +109,7 @@ fn switch_cursor_mode(app: &AppHandle, state: &SharedState, new_mode: &str) {
         s.clone()
     };
     let _ = save_settings_file(app, &updated);
-    apply_overlay_visibility(app, &updated.cursor_mode);
+    apply_overlay_visibility(app, &updated);
     sync_native_cursor(&updated);
     let _ = app.emit("settings-updated", &updated);
 }
@@ -134,10 +157,31 @@ fn save_settings(
     if prev_startup != settings.run_at_startup {
         set_startup_enabled(settings.run_at_startup);
     }
-    apply_overlay_visibility(&app, &settings.cursor_mode);
+    apply_overlay_visibility(&app, &settings);
+    if should_force_overlay_ignore(&settings) {
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            set_overlay_ignores_mouse(&overlay, true);
+        }
+    }
     sync_native_cursor(&settings);
     let _ = app.emit("settings-updated", &settings);
     Ok(())
+}
+
+#[tauri::command]
+fn set_overlay_interactive(
+    app: AppHandle,
+    state: State<SharedState>,
+    interactive: bool,
+) {
+    let force_ignore = {
+        let s = state.settings.lock().unwrap();
+        should_force_overlay_ignore(&s)
+    };
+    let ignores = if force_ignore { true } else { !interactive };
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        set_overlay_ignores_mouse(&overlay, ignores);
+    }
 }
 
 #[tauri::command]
@@ -179,7 +223,8 @@ pub fn run() {
             save_settings,
             open_settings_window,
             is_native_toy_cursor_supported,
-            restore_system_cursor
+            restore_system_cursor,
+            set_overlay_interactive
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -196,10 +241,11 @@ pub fn run() {
                 set_startup_enabled(true);
             }
 
-            app.manage(SharedState {
-                settings: Mutex::new(initial.clone()),
-                last_pet_mode: Mutex::new(last_pet),
-            });
+            let shared = SharedState {
+                settings: Arc::new(Mutex::new(initial.clone())),
+                last_pet_mode: Arc::new(Mutex::new(last_pet)),
+            };
+            app.manage(shared.clone());
             sync_native_cursor(&initial);
 
             // Position & configure full-screen transparent click-through overlay
@@ -208,7 +254,7 @@ pub fn run() {
                 {
                     let main_bounds = mouse::main_display_bounds();
                     mouse::set_macos_overlay_frame(&overlay, main_bounds);
-                    apply_overlay_visibility(handle, &initial.cursor_mode);
+                    apply_overlay_visibility(handle, &initial);
 
                     // Re-assert overlay window config once after initial tao WindowMessage queue settles
                     let app_handle = handle.clone();
@@ -246,7 +292,7 @@ pub fn run() {
                     }
                     let _ = overlay.set_ignore_cursor_events(true);
                     let _ = overlay.set_always_on_top(true);
-                    apply_overlay_visibility(handle, &initial.cursor_mode);
+                    apply_overlay_visibility(handle, &initial);
                 }
             }
 
@@ -324,6 +370,8 @@ pub fn run() {
 
             // Start 60Hz global mouse poller (+ Windows wheel hook)
             mouse::start_mouse_poller(handle.clone());
+            // Start 15Hz foreground window tracker for wander perch mode
+            window_tracker::start_window_tracker(handle.clone(), shared);
 
             #[cfg(target_os = "macos")]
             show_settings_window(handle);
