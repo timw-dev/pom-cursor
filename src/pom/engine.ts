@@ -3,14 +3,41 @@ import { sampleBonePose } from './boneRig';
 import type { ActionId, BonePomConfig } from './boneTypes';
 import { ACTION_CYCLE_MS } from './boneTypes';
 import { UI_STRINGS } from './i18n';
-import type { PomSettings } from './settings';
-import { playPant, playPuppyBark, playYawn, playYip } from './sound';
+import type { PomSettings, SoundFrequency } from './settings';
+import { BUILTIN_PET_ID, isActionSoundEnabled } from './settings';
+import {
+  canPlayGlobalIdleSound,
+  getPetPackSounds,
+  markGlobalIdleSoundPlayed,
+  playPant,
+  playPuppyBark,
+  playYawn,
+  playYip,
+} from './sound';
 import {
   getDirCenterRad,
   renderSpritePomeranian,
   resolveDirectionWithHysteresis,
 } from './spriteRenderer';
 import type { SpriteDirection, SpritePoseHint } from './spriteRenderer';
+
+function getSoundCooldowns(freq: SoundFrequency): {
+  barkMs: number;
+  pantMs: number;
+  globalGapMs: number;
+} {
+  switch (freq) {
+    case 'off':
+      return { barkMs: Infinity, pantMs: Infinity, globalGapMs: Infinity };
+    case 'low':
+      return { barkMs: 45_000, pantMs: 60_000, globalGapMs: 8_000 };
+    case 'high':
+      return { barkMs: 10_000, pantMs: 18_000, globalGapMs: 2_500 };
+    case 'normal':
+    default:
+      return { barkMs: 22_000, pantMs: 32_000, globalGapMs: 4_500 };
+  }
+}
 
 export const ENGINE_BONE_CONFIG: BonePomConfig = {
   eyeStyle: 'dot',
@@ -161,6 +188,8 @@ export class PomEngine {
   private lastPetSize = 72;
   private lastStepNow = 0;
   private prevCompanionMode: PomSettings['companionMode'] = 'cursor';
+  private peerInteractCooldownUntil = 0;
+  petPackId?: string;
 
   constructor(boxW: number, boxH: number, allowAmbientIdlePlay = true) {
     this.boxW = boxW;
@@ -185,9 +214,31 @@ export class PomEngine {
     this.enableIdleAudio = enabled;
   }
 
+  private getEffectiveSoundUrls(settings: PomSettings): {
+    barkDataUrl: string | null;
+    yipDataUrl: string | null;
+    yawnDataUrl: string | null;
+  } {
+    const activeId = this.petPackId?.trim() || settings.activePetId || BUILTIN_PET_ID;
+    const packSounds = getPetPackSounds(activeId);
+    if (activeId === BUILTIN_PET_ID) {
+      return {
+        barkDataUrl: packSounds.barkDataUrl ?? settings.customSoundDataUrl,
+        yipDataUrl: packSounds.yipDataUrl ?? settings.customYipDataUrl,
+        yawnDataUrl: packSounds.yawnDataUrl ?? settings.customYawnDataUrl,
+      };
+    }
+    return {
+      barkDataUrl: packSounds.barkDataUrl ?? null,
+      yipDataUrl: packSounds.yipDataUrl ?? null,
+      yawnDataUrl: packSounds.yawnDataUrl ?? null,
+    };
+  }
+
   private canPlaySpontaneousIdleSound(settings: PomSettings): boolean {
     return (
       this.enableIdleAudio &&
+      settings.soundFrequency !== 'off' &&
       settings.cursorMode !== 'normal' &&
       settings.soundEnabled &&
       settings.soundVolume > 0 &&
@@ -195,13 +246,45 @@ export class PomEngine {
     );
   }
 
+  private maybePlayIdleBarkSound(
+    now: number,
+    settings: PomSettings,
+    actionKey: 'bark' | 'remind' = 'bark',
+    volumeScale = 1.0,
+  ): void {
+    if (
+      !this.canPlaySpontaneousIdleSound(settings) ||
+      !isActionSoundEnabled(settings, actionKey)
+    ) {
+      return;
+    }
+    const { barkMs, globalGapMs } = getSoundCooldowns(settings.soundFrequency);
+    if (
+      now - this.lastIdleBarkSoundTs >= barkMs &&
+      canPlayGlobalIdleSound(globalGapMs, now)
+    ) {
+      const { barkDataUrl } = this.getEffectiveSoundUrls(settings);
+      playPuppyBark(settings.soundVolume * volumeScale, barkDataUrl);
+      this.lastIdleBarkSoundTs = now;
+      markGlobalIdleSoundPlayed(now);
+    }
+  }
+
   private maybePlayIdlePantSound(now: number, settings: PomSettings): void {
     if (
-      this.canPlaySpontaneousIdleSound(settings) &&
-      now - this.lastIdlePantSoundTs >= 18_000
+      !this.canPlaySpontaneousIdleSound(settings) ||
+      !isActionSoundEnabled(settings, 'pant')
+    ) {
+      return;
+    }
+    const { pantMs, globalGapMs } = getSoundCooldowns(settings.soundFrequency);
+    if (
+      now - this.lastIdlePantSoundTs >= pantMs &&
+      canPlayGlobalIdleSound(globalGapMs, now)
     ) {
       playPant(settings.soundVolume);
       this.lastIdlePantSoundTs = now;
+      markGlobalIdleSoundPlayed(now);
     }
   }
 
@@ -217,10 +300,15 @@ export class PomEngine {
     if (
       prevAction !== 'wakeUp' &&
       this.action === 'wakeUp' &&
-      settings.customYawnDataUrl &&
-      this.canPlaySpontaneousIdleSound(settings)
+      this.canPlaySpontaneousIdleSound(settings) &&
+      isActionSoundEnabled(settings, 'wakeUp')
     ) {
-      playYawn(settings.soundVolume, settings.customYawnDataUrl);
+      const { yawnDataUrl } = this.getEffectiveSoundUrls(settings);
+      const { globalGapMs } = getSoundCooldowns(settings.soundFrequency);
+      if (yawnDataUrl && canPlayGlobalIdleSound(globalGapMs, now)) {
+        playYawn(settings.soundVolume, yawnDataUrl);
+        markGlobalIdleSoundPlayed(now);
+      }
     }
   }
 
@@ -389,8 +477,9 @@ export class PomEngine {
   triggerBark(playSound = false, settings?: PomSettings, now = performance.now()): void {
     this.wakeFromIdle(now);
     this.triggerBurst('bark', 620, now);
-    if (playSound && settings?.soundEnabled) {
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+    if (playSound && settings?.soundEnabled && isActionSoundEnabled(settings, 'bark')) {
+      const { barkDataUrl } = this.getEffectiveSoundUrls(settings);
+      playPuppyBark(settings.soundVolume, barkDataUrl);
     }
   }
 
@@ -593,10 +682,15 @@ export class PomEngine {
       this.happyWoofUntilTs = now + 760;
       this.triggerBurst(happyAction, 700, now, 'petHappy');
 
-      if (settings?.soundEnabled && settings.soundVolume > 0) {
+      if (
+        settings?.soundEnabled &&
+        settings.soundVolume > 0 &&
+        isActionSoundEnabled(settings, 'petHappy')
+      ) {
+        const { yipDataUrl } = this.getEffectiveSoundUrls(settings);
         playYip(
           Math.min(1.5, settings.soundVolume * 0.85),
-          settings.customYipDataUrl,
+          yipDataUrl,
           true,
         );
       }
@@ -609,10 +703,15 @@ export class PomEngine {
       this.happyWoofUntilTs = now + 760;
       this.triggerBurst(bodyAction, 660, now);
 
-      if (settings?.soundEnabled && settings.soundVolume > 0) {
+      if (
+        settings?.soundEnabled &&
+        settings.soundVolume > 0 &&
+        isActionSoundEnabled(settings, 'bark')
+      ) {
+        const { barkDataUrl } = this.getEffectiveSoundUrls(settings);
         playPuppyBark(
           Math.min(1.2, settings.soundVolume * 0.72),
-          settings.customSoundDataUrl,
+          barkDataUrl,
           true,
         );
       }
@@ -673,12 +772,7 @@ export class PomEngine {
           this.action === 'sleep' || this.action === 'lieDown' ? 'stretch' : 'bark';
         this.triggerBurst(wakeAction, 900, now, 'remind');
         this.showToolToast(UI_STRINGS[settings.lang].reminderBubble, 5500, now);
-        if (this.canPlaySpontaneousIdleSound(settings)) {
-          playPuppyBark(
-            Math.min(1.1, settings.soundVolume * 0.72),
-            settings.customSoundDataUrl,
-          );
-        }
+        this.maybePlayIdleBarkSound(now, settings, 'remind', 0.72);
       }
     }
   }
@@ -727,8 +821,13 @@ export class PomEngine {
     this.happyWoofStartAnimMs = this.animTimeMs;
     this.happyWoofUntilTs = now + 900;
 
-    if (settings.soundEnabled && settings.soundVolume > 0) {
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+    if (
+      settings.soundEnabled &&
+      settings.soundVolume > 0 &&
+      isActionSoundEnabled(settings, 'bark')
+    ) {
+      const { barkDataUrl } = this.getEffectiveSoundUrls(settings);
+      playPuppyBark(settings.soundVolume, barkDataUrl);
     }
 
     const margin = Math.min(this.boxW * 0.45, Math.max(18, settings.petSize * 0.45));
@@ -1247,13 +1346,7 @@ export class PomEngine {
           } else if (r < 0.88) {
             this.barkStartAnimMs = this.animTimeMs;
             this.idleMood = { action: 'bark', chewing: false, untilTs: now + 1150 };
-            if (
-              this.canPlaySpontaneousIdleSound(settings) &&
-              now - this.lastIdleBarkSoundTs > 10_000
-            ) {
-              playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
-              this.lastIdleBarkSoundTs = now;
-            }
+            this.maybePlayIdleBarkSound(now, settings, 'bark', 1.0);
           } else {
             this.idleMood = { action: 'sit', chewing: false, untilTs: now + 2200 };
           }
@@ -1660,9 +1753,7 @@ export class PomEngine {
         if (this.tumbleOnLandingBark) {
           this.tumbleOnLandingBark = false;
           this.triggerBurst('bark', 580, now);
-          if (this.canPlaySpontaneousIdleSound(settings)) {
-            playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
-          }
+          this.maybePlayIdleBarkSound(now, settings, 'bark', 1.0);
         } else if (this.wasGloveAirborne) {
           this.wasGloveAirborne = false;
           if (impactVel > 160) {
@@ -2005,9 +2096,7 @@ export class PomEngine {
           if (now >= this.wanderBarkCooldownUntil) {
             this.wanderBarkCooldownUntil = now + 4500;
             this.triggerBurst('bark', 340, now);
-            if (this.canPlaySpontaneousIdleSound(settings)) {
-              playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
-            }
+            this.maybePlayIdleBarkSound(now, settings, 'bark', 1.0);
           }
 
           if (this.burst) {
@@ -2093,10 +2182,68 @@ export class PomEngine {
   }
 
   /**
+   * Lets two Wander pets passing within 95 px pause briefly (~1.6s, 15s cooldown)
+   * and greet each other with "♥" / pant / leftPaw.
+   */
+  interactWithPeer(
+    otherX: number,
+    otherY: number,
+    settings: PomSettings,
+    now = performance.now(),
+  ): boolean {
+    if (
+      settings.cursorMode === 'normal' ||
+      settings.companionMode !== 'wander' ||
+      this.isGloveDragging ||
+      this.isClimbingWindow ||
+      this.isSideHiding !== 0 ||
+      this.isAirborneFall ||
+      this.burst !== null ||
+      now < this.peerInteractCooldownUntil
+    ) {
+      return false;
+    }
+
+    const dx = otherX - this.petX;
+    const dy = otherY - this.petY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 95 || dist < 1) {
+      return false;
+    }
+
+    this.peerInteractCooldownUntil = now + 15_000;
+    this.wanderPatrolTargetX = null;
+    this.wanderPatrolWantPerch = false;
+    this.velX = 0;
+
+    const targetYaw = Math.atan2(dy, dx);
+    this.yawRad = targetYaw;
+    this.direction = resolveDirectionWithHysteresis(targetYaw, this.direction);
+
+    const greetAction: ActionId = Math.random() < 0.5 ? 'pant' : 'leftPaw';
+    this.wanderPauseAction = greetAction;
+    this.wanderPausePoseHint = undefined;
+    this.wanderPauseUntil = now + 1600;
+
+    this.happyBubbleText = UI_STRINGS[settings.lang].petHeart;
+    this.happyWoofStartAnimMs = this.animTimeMs;
+    this.happyWoofUntilTs = now + 1450;
+    this.triggerBurst(greetAction, 1550, now);
+    return true;
+  }
+
+  /**
    * Renders toy pointer, micro dust puffs, and crisp unclipped speech bubbles (Woof! / Zzz) onto fxCtx.
    */
-  renderFx(fxCtx: CanvasRenderingContext2D, settings: PomSettings, isDarkAtPoint?: (x: number, y: number) => boolean): void {
-    fxCtx.clearRect(0, 0, this.boxW, this.boxH);
+  renderFx(
+    fxCtx: CanvasRenderingContext2D,
+    settings: PomSettings,
+    isDarkAtPoint?: (x: number, y: number) => boolean,
+    skipClearAndToy = false,
+  ): void {
+    if (!skipClearAndToy) {
+      fxCtx.clearRect(0, 0, this.boxW, this.boxH);
+    }
     const checkDark = isDarkAtPoint ?? ((x: number) => x > this.boxW * 0.5);
 
     const effectiveOpacity = this.getEffectiveOpacity(settings.opacity);
@@ -2118,7 +2265,7 @@ export class PomEngine {
 
     // 2. Toy Pointer (Tennis Ball or Diagonal Mini Bone — hidden when Windows native toy cursor is active or in OS Cursor mode)
     const toyMode = this.getEffectiveToyMode(settings);
-    if (toyMode === 'ball' || toyMode === 'bone') {
+    if (!skipClearAndToy && (toyMode === 'ball' || toyMode === 'bone')) {
       if (!this.nativeToyCursorActive) {
         const tx = this.toyX;
         const ty = this.toyY - this.toyZ * 0.35;
@@ -2418,6 +2565,7 @@ export class PomEngine {
     petCtx: CanvasRenderingContext2D,
     settings: PomSettings,
     darkSurface: boolean,
+    petPackId?: string,
   ): void {
     if (settings.cursorMode === 'normal') {
       petCtx.clearRect(0, 0, settings.petSize, settings.petSize);
@@ -2425,6 +2573,7 @@ export class PomEngine {
     }
 
     const sz = settings.petSize;
+    const effectivePackId = petPackId ?? this.petPackId ?? settings.activePetId;
     petCtx.save();
 
     if (settings.cursorMode === 'smooth3d') {
@@ -2462,6 +2611,7 @@ export class PomEngine {
         yawRad: this.yawRad,
         poseHint: this.poseHint,
         climbSide: this.isClimbingWindow ? this.climbSide : undefined,
+        petPackId: effectivePackId,
       });
     }
 

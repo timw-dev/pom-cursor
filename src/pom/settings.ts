@@ -7,6 +7,20 @@ export type WanderTool = 'normal' | 'toy' | 'glove';
 export type WanderCursorReaction = 'fade' | 'flee' | 'watch';
 export type PointerMode = 'system' | 'pet' | 'ball' | 'bone';
 export type IdleBehavior = 'playful' | 'calm' | 'awake';
+export type SoundFrequency = 'off' | 'low' | 'normal' | 'high';
+
+export interface ExtraPetConfig {
+  id: string;
+  name: string;
+  petPackId: string;
+  companionMode: CompanionMode;
+  petSize: number;
+  idleBehavior: IdleBehavior;
+}
+
+export const BUILTIN_PET_ID = 'builtin-pom';
+export const MAX_EXTRA_PETS = 4;
+const PET_ID_RE = /^[a-z0-9_-]{1,48}$/i;
 
 export type BallColor = '#C8EB4A' | '#FF7B9C' | '#57B8FF' | '#FFD15C';
 export type BoneColor = '#F8EED8' | '#FFD6E0' | '#C9F2E3' | '#FFE8A3';
@@ -49,6 +63,10 @@ export interface PomSettings {
   customSprites: Record<string, string>;
   customYipDataUrl: string | null;
   customYawnDataUrl: string | null;
+  activePetId: string;
+  soundFrequency: SoundFrequency;
+  actionSoundsEnabled: Record<string, boolean>;
+  extraPets: ExtraPetConfig[];
   runAtStartup: boolean;
   hotkey: string;
 }
@@ -82,9 +100,17 @@ export const DEFAULT_SETTINGS: PomSettings = {
   customSprites: {},
   customYipDataUrl: null,
   customYawnDataUrl: null,
+  activePetId: BUILTIN_PET_ID,
+  soundFrequency: 'normal',
+  actionSoundsEnabled: {},
+  extraPets: [],
   runAtStartup: true,
   hotkey: 'CommandOrControl+Shift+P',
 };
+
+export function isActionSoundEnabled(settings: PomSettings, actionKey: string): boolean {
+  return settings.actionSoundsEnabled?.[actionKey] !== false;
+}
 
 const STORAGE_KEY = 'pom-cursor:settings:v2';
 
@@ -208,17 +234,110 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
   ) {
     merged.idleBehavior = DEFAULT_SETTINGS.idleBehavior;
   }
+
+  merged.activePetId =
+    typeof merged.activePetId === 'string' && PET_ID_RE.test(merged.activePetId.trim())
+      ? merged.activePetId.trim()
+      : BUILTIN_PET_ID;
+
+  if (
+    merged.soundFrequency !== 'off' &&
+    merged.soundFrequency !== 'low' &&
+    merged.soundFrequency !== 'normal' &&
+    merged.soundFrequency !== 'high'
+  ) {
+    merged.soundFrequency = DEFAULT_SETTINGS.soundFrequency;
+  }
+
+  const cleanActionSounds: Record<string, boolean> = {};
+  if (
+    raw.actionSoundsEnabled &&
+    typeof raw.actionSoundsEnabled === 'object' &&
+    !Array.isArray(raw.actionSoundsEnabled)
+  ) {
+    for (const [k, v] of Object.entries(raw.actionSoundsEnabled)) {
+      if (CUSTOM_SPRITE_KEY_RE.test(k) && typeof v === 'boolean') {
+        cleanActionSounds[k] = v;
+      }
+    }
+  }
+  merged.actionSoundsEnabled = cleanActionSounds;
+
+  const cleanExtraPets: ExtraPetConfig[] = [];
+  if (Array.isArray(raw.extraPets)) {
+    for (const item of raw.extraPets) {
+      if (cleanExtraPets.length >= MAX_EXTRA_PETS) break;
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<ExtraPetConfig>;
+      const id =
+        typeof rec.id === 'string' && PET_ID_RE.test(rec.id.trim())
+          ? rec.id.trim()
+          : `pet-${cleanExtraPets.length + 1}`;
+      const name =
+        typeof rec.name === 'string' && rec.name.trim().length > 0
+          ? rec.name.trim().slice(0, 32)
+          : `Pup #${cleanExtraPets.length + 2}`;
+      const petPackId =
+        typeof rec.petPackId === 'string' && PET_ID_RE.test(rec.petPackId.trim())
+          ? rec.petPackId.trim()
+          : BUILTIN_PET_ID;
+      const companionMode: CompanionMode =
+        rec.companionMode === 'cursor' || rec.companionMode === 'wander'
+          ? rec.companionMode
+          : 'wander';
+      const rawExtraSize = Number(rec.petSize);
+      const petSize = Number.isFinite(rawExtraSize)
+        ? Math.min(360, Math.max(32, Math.round(rawExtraSize)))
+        : 64;
+      const idleBehavior: IdleBehavior =
+        rec.idleBehavior === 'playful' ||
+        rec.idleBehavior === 'calm' ||
+        rec.idleBehavior === 'awake'
+          ? rec.idleBehavior
+          : 'playful';
+
+      cleanExtraPets.push({
+        id,
+        name,
+        petPackId,
+        companionMode,
+        petSize,
+        idleBehavior,
+      });
+    }
+  }
+  merged.extraPets = cleanExtraPets;
+
   return merged;
 }
 
 export const sanitizeSettings = clampSettings;
+
+function mergeLocalFallbackFields(base: Partial<PomSettings>): PomSettings {
+  try {
+    const rawLocal = localStorage.getItem(STORAGE_KEY);
+    if (rawLocal) {
+      const localParsed = JSON.parse(rawLocal) as Partial<PomSettings>;
+      return clampSettings({
+        ...base,
+        activePetId: base.activePetId ?? localParsed.activePetId,
+        soundFrequency: base.soundFrequency ?? localParsed.soundFrequency,
+        actionSoundsEnabled: base.actionSoundsEnabled ?? localParsed.actionSoundsEnabled,
+        extraPets: base.extraPets ?? localParsed.extraPets,
+      });
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return clampSettings(base);
+}
 
 export async function loadSettings(): Promise<PomSettings> {
   if (isTauri()) {
     try {
       const fromTauri = await invoke<Partial<PomSettings>>('load_settings');
       if (fromTauri && typeof fromTauri === 'object') {
-        return clampSettings(fromTauri);
+        return mergeLocalFallbackFields(fromTauri);
       }
     } catch {
       // Fallback to localStorage below

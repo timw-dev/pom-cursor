@@ -1,4 +1,49 @@
-import { MAX_CUSTOM_SOUND_DATA_URL_LEN } from './settings';
+import { BUILTIN_PET_ID, MAX_CUSTOM_SOUND_DATA_URL_LEN } from './settings';
+
+export interface PetPackSounds {
+  barkDataUrl?: string | null;
+  yipDataUrl?: string | null;
+  yawnDataUrl?: string | null;
+}
+
+let lastGlobalIdleSoundTs = -Infinity;
+
+export function canPlayGlobalIdleSound(
+  minIntervalMs: number,
+  now = typeof performance !== 'undefined' ? performance.now() : Date.now(),
+): boolean {
+  return now - lastGlobalIdleSoundTs >= Math.max(0, minIntervalMs);
+}
+
+export function markGlobalIdleSoundPlayed(
+  now = typeof performance !== 'undefined' ? performance.now() : Date.now(),
+): void {
+  lastGlobalIdleSoundTs = now;
+}
+
+const petPackSoundsMap = new Map<string, PetPackSounds>();
+
+export function setPetPackSounds(petId: string, soundsMap: PetPackSounds): void {
+  const id = petId.trim() || BUILTIN_PET_ID;
+  const clean: PetPackSounds = {
+    barkDataUrl: isValidCustomSoundDataUrl(soundsMap.barkDataUrl) ? soundsMap.barkDataUrl : null,
+    yipDataUrl: isValidCustomSoundDataUrl(soundsMap.yipDataUrl) ? soundsMap.yipDataUrl : null,
+    yawnDataUrl: isValidCustomSoundDataUrl(soundsMap.yawnDataUrl) ? soundsMap.yawnDataUrl : null,
+  };
+  petPackSoundsMap.set(id, clean);
+  if (id === BUILTIN_PET_ID) {
+    setCustomSound(clean.barkDataUrl ?? null);
+  }
+  if (sharedAudioCtx) {
+    if (clean.barkDataUrl) void ensureUserCustomDecoded(sharedAudioCtx, clean.barkDataUrl);
+    if (clean.yipDataUrl) void ensureUserCustomDecoded(sharedAudioCtx, clean.yipDataUrl);
+    if (clean.yawnDataUrl) void ensureUserCustomDecoded(sharedAudioCtx, clean.yawnDataUrl);
+  }
+}
+
+export function getPetPackSounds(petId?: string): PetPackSounds {
+  return petPackSoundsMap.get(petId?.trim() || BUILTIN_PET_ID) ?? {};
+}
 
 let sharedAudioCtx: AudioContext | null = null;
 let sharedSoftClipCurve: Float32Array<ArrayBuffer> | null = null;

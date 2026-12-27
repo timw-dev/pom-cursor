@@ -44,6 +44,38 @@ fn default_reminder_interval_min() -> u32 {
     45
 }
 
+fn default_active_pet_id() -> String {
+    crate::pet_store::BUILTIN_PET_ID.to_string()
+}
+
+fn default_sound_frequency() -> String {
+    "normal".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraPetConfig {
+    pub id: String,
+    pub name: String,
+    pub pet_pack_id: String,
+    pub companion_mode: String,
+    pub pet_size: u32,
+    pub idle_behavior: String,
+}
+
+impl Default for ExtraPetConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            pet_pack_id: crate::pet_store::BUILTIN_PET_ID.to_string(),
+            companion_mode: "wander".to_string(),
+            pet_size: 64,
+            idle_behavior: "playful".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -91,6 +123,14 @@ pub struct AppSettings {
     pub reminder_enabled: bool,
     #[serde(default = "default_reminder_interval_min")]
     pub reminder_interval_min: u32,
+    #[serde(default = "default_active_pet_id")]
+    pub active_pet_id: String,
+    #[serde(default = "default_sound_frequency")]
+    pub sound_frequency: String,
+    #[serde(default)]
+    pub action_sounds_enabled: HashMap<String, bool>,
+    #[serde(default)]
+    pub extra_pets: Vec<ExtraPetConfig>,
 }
 
 impl Default for AppSettings {
@@ -126,6 +166,10 @@ impl Default for AppSettings {
             wander_cursor_reaction: default_wander_cursor_reaction(),
             reminder_enabled: default_reminder_enabled(),
             reminder_interval_min: default_reminder_interval_min(),
+            active_pet_id: default_active_pet_id(),
+            sound_frequency: default_sound_frequency(),
+            action_sounds_enabled: HashMap::new(),
+            extra_pets: Vec::new(),
         }
     }
 }
@@ -222,6 +266,45 @@ pub fn sanitize_settings(settings: &mut AppSettings) {
     }
 
     settings.reminder_interval_min = settings.reminder_interval_min.clamp(15, 120);
+
+    settings.active_pet_id = crate::pet_store::sanitize_id(&settings.active_pet_id)
+        .unwrap_or_else(default_active_pet_id);
+
+    if !matches!(
+        settings.sound_frequency.as_str(),
+        "off" | "low" | "normal" | "high"
+    ) {
+        settings.sound_frequency = default_sound_frequency();
+    }
+
+    let mut kept_action_sounds = 0usize;
+    settings.action_sounds_enabled.retain(|key, _| {
+        if kept_action_sounds >= 64 {
+            return false;
+        }
+        if crate::pet_store::sanitize_id(key).is_some() {
+            kept_action_sounds += 1;
+            true
+        } else {
+            false
+        }
+    });
+
+    settings.extra_pets.truncate(4);
+    for (idx, pet) in settings.extra_pets.iter_mut().enumerate() {
+        pet.id = crate::pet_store::sanitize_id(&pet.id)
+            .unwrap_or_else(|| format!("extra-{}", idx + 1));
+        pet.name = pet.name.trim().chars().take(40).collect();
+        pet.pet_pack_id = crate::pet_store::sanitize_id(&pet.pet_pack_id)
+            .unwrap_or_else(default_active_pet_id);
+        if !matches!(pet.companion_mode.as_str(), "wander" | "cursor") {
+            pet.companion_mode = "wander".to_string();
+        }
+        pet.pet_size = pet.pet_size.clamp(32, 360);
+        if !matches!(pet.idle_behavior.as_str(), "playful" | "calm" | "awake") {
+            pet.idle_behavior = "playful".to_string();
+        }
+    }
 }
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -686,5 +769,78 @@ mod tests {
         };
         sanitize_settings(&mut max_ok);
         assert_eq!(max_ok.reminder_interval_min, 120);
+    }
+
+    #[test]
+    fn sanitize_pet_pack_sound_freq_and_extra_pets() {
+        let json = r#"{
+            "activePetId": "pet-12345",
+            "soundFrequency": "low",
+            "actionSoundsEnabled": {
+                "bark": true,
+                "yawn": false,
+                "../bad": true
+            },
+            "extraPets": [
+                {
+                    "id": "extra_1",
+                    "name": "  Mochi  ",
+                    "petPackId": "pet-12345",
+                    "companionMode": "cursor",
+                    "petSize": 48,
+                    "idleBehavior": "calm"
+                },
+                {
+                    "id": "../bad-id",
+                    "name": "Tiny",
+                    "petPackId": "bad/pack",
+                    "companionMode": "fly",
+                    "petSize": 10,
+                    "idleBehavior": "hyper"
+                },
+                { "id": "p3" },
+                { "id": "p4" },
+                { "id": "p5-overflow" }
+            ]
+        }"#;
+        let mut parsed: AppSettings =
+            serde_json::from_str(json).expect("deserialize new settings fields");
+        sanitize_settings(&mut parsed);
+
+        assert_eq!(parsed.active_pet_id, "pet-12345");
+        assert_eq!(parsed.sound_frequency, "low");
+        assert_eq!(parsed.action_sounds_enabled.len(), 2);
+        assert_eq!(parsed.action_sounds_enabled.get("bark"), Some(&true));
+        assert_eq!(parsed.action_sounds_enabled.get("yawn"), Some(&false));
+        assert!(!parsed.action_sounds_enabled.contains_key("../bad"));
+
+        assert_eq!(parsed.extra_pets.len(), 4);
+        assert_eq!(parsed.extra_pets[0].id, "extra_1");
+        assert_eq!(parsed.extra_pets[0].name, "Mochi");
+        assert_eq!(parsed.extra_pets[0].pet_pack_id, "pet-12345");
+        assert_eq!(parsed.extra_pets[0].companion_mode, "cursor");
+        assert_eq!(parsed.extra_pets[0].pet_size, 48);
+        assert_eq!(parsed.extra_pets[0].idle_behavior, "calm");
+
+        assert_eq!(parsed.extra_pets[1].id, "extra-2");
+        assert_eq!(parsed.extra_pets[1].pet_pack_id, "builtin-pom");
+        assert_eq!(parsed.extra_pets[1].companion_mode, "wander");
+        assert_eq!(parsed.extra_pets[1].pet_size, 32);
+        assert_eq!(parsed.extra_pets[1].idle_behavior, "playful");
+
+        // Invalid active_pet_id and sound_frequency fall back cleanly
+        let mut bad = AppSettings {
+            active_pet_id: "../etc/passwd".to_string(),
+            sound_frequency: "loud".to_string(),
+            extra_pets: vec![ExtraPetConfig {
+                pet_size: 999,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        sanitize_settings(&mut bad);
+        assert_eq!(bad.active_pet_id, "builtin-pom");
+        assert_eq!(bad.sound_frequency, "normal");
+        assert_eq!(bad.extra_pets[0].pet_size, 360);
     }
 }

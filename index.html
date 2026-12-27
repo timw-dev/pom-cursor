@@ -37,6 +37,11 @@
         <div class="settings-col">
           <!-- Card 1: Cursor Style -->
           <section class="card">
+            <div id="quick-presets-bar" class="quick-presets-bar" role="group" aria-label="Quick presets">
+              <button type="button" id="btn-preset-focus" class="preset-pill" data-preset="focus">Tập trung làm việc</button>
+              <button type="button" id="btn-preset-playful" class="preset-pill" data-preset="playful">Đuổi chuột vui vẻ</button>
+              <button type="button" id="btn-preset-squad" class="preset-pill" data-preset="squad">Nuôi đàn 2 bé</button>
+            </div>
             <h2 id="txt-sec-cursor" class="card-title">Kiểu con trỏ</h2>
             <div class="segmented seg-full" role="group" aria-label="Cursor Mode">
               <button type="button" id="btn-mode-normal" class="seg-btn" data-cursor-mode="normal">Chuột thường</button>
@@ -227,6 +232,16 @@
               </span>
             </label>
 
+            <div id="row-sound-freq" class="wander-tool-row">
+              <span id="txt-sound-freq" class="row-label">Tần suất tự phát</span>
+              <div id="seg-sound-freq" class="segmented seg-full seg-4" role="group" aria-label="Auto sound frequency">
+                <button type="button" id="btn-freq-off" class="seg-btn" data-sound-freq="off">Tắt tự phát</button>
+                <button type="button" id="btn-freq-low" class="seg-btn" data-sound-freq="low">Ít</button>
+                <button type="button" id="btn-freq-normal" class="seg-btn is-active" data-sound-freq="normal">Vừa</button>
+                <button type="button" id="btn-freq-high" class="seg-btn" data-sound-freq="high">Nhiều</button>
+              </div>
+            </div>
+
             <div id="row-volume" class="slider-row">
               <div class="slider-head">
                 <label id="txt-volume" class="row-label" for="rng-volume">Âm lượng</label>
@@ -264,6 +279,17 @@
               </div>
               <p id="custom-sound-error" class="inline-error" hidden>File tối đa 1.5 MB (.mp3, .wav, .ogg)</p>
             </div>
+          </section>
+
+          <!-- Card 4: Pet Squad -->
+          <section id="card-squad" class="card">
+            <div class="squad-head">
+              <h2 id="txt-sec-squad" class="card-title">Đàn thú cưng</h2>
+              <button type="button" id="btn-add-extra-pet" class="mini-btn">+ Thêm bé chơi cùng</button>
+            </div>
+            <p id="squad-3d-hint" class="toy-hint" hidden>Đàn thú cưng chỉ hoạt động ở chế độ Cún 2D để giữ 60 FPS mượt mà.</p>
+            <p id="squad-empty-hint" class="toy-hint">Chưa có bé phụ nào — bấm "+ Thêm bé chơi cùng" để nuôi tối đa 5 bé trên màn hình.</p>
+            <div id="squad-list" class="squad-list"></div>
           </section>
         </div>
 
@@ -366,6 +392,27 @@
             </div>
           </div>
 
+          <!-- Pet Pack Bar & Prompt Description -->
+          <div class="pack-bar">
+            <div class="pack-select-row">
+              <label id="txt-pack-bar-label" class="row-label" for="sel-pet-pack">Bộ Pet đang sửa</label>
+              <div class="pack-controls">
+                <select id="sel-pet-pack" class="select-input"></select>
+                <button type="button" id="btn-create-pet-pack" class="mini-btn">+ Tạo Pet mới</button>
+                <button type="button" id="btn-delete-pet-pack" class="mini-btn mini-btn-danger" hidden>Xóa Pet</button>
+              </div>
+            </div>
+            <div id="create-pet-inline" class="create-pet-inline" hidden>
+              <input id="inp-new-pet-name" class="studio-search create-pet-input" type="text" maxlength="32" placeholder="Tên bé cún mới (vd: Corgi Vàng)..." />
+              <button type="button" id="btn-confirm-create-pet" class="mini-btn is-active">Tạo</button>
+              <button type="button" id="btn-cancel-create-pet" class="mini-btn">Huỷ</button>
+            </div>
+            <div class="pack-prompt-row">
+              <label id="txt-prompt-desc-label" class="row-label" for="inp-pet-prompt-desc">Mô tả Pet cho Prompt AI</label>
+              <input id="inp-pet-prompt-desc" class="studio-search pack-prompt-input" type="text" maxlength="120" value="Black &amp; Tan Pomeranian chibi dog" />
+            </div>
+          </div>
+
           <div class="studio-toolbar">
             <div id="custom-group-pills" class="segmented studio-group-pills" role="group" aria-label="Action groups">
               <button type="button" class="seg-btn is-active" data-studio-group="all">Tất cả</button>
@@ -409,11 +456,25 @@
               </div>
               <p id="studio-action-recipe" class="studio-recipe">Lặp 3 khung 1→2→3→2 khi chạy nhảy và đi bộ</p>
 
+              <div class="studio-action-tools">
+                <input id="custom-sheet-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
+                <button type="button" id="btn-copy-action-prompt" class="mini-btn">Copy Prompt AI</button>
+                <button type="button" id="btn-slice-action-sheet" class="mini-btn">Cắt ảnh gộp</button>
+                <span id="studio-slice-feedback" class="slice-feedback" hidden></span>
+              </div>
+
               <input id="custom-pose-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
               <div id="custom-frame-slots" class="custom-frame-slots" role="group" aria-label="Action frame slots"></div>
 
               <div id="custom-action-sound" class="custom-action-sound" hidden>
                 <input id="custom-action-audio-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
+                <label class="setting-row toggle-row action-sound-toggle-row" for="chk-action-sound-enabled">
+                  <span id="txt-action-sound-enabled" class="row-label">Phát tiếng ở hành động này</span>
+                  <span class="switch">
+                    <input id="chk-action-sound-enabled" type="checkbox" checked />
+                    <span class="switch-track"></span>
+                  </span>
+                </label>
                 <div class="custom-action-sound-row">
                   <span id="custom-sound-slot-label" class="row-label">Âm thanh</span>
                   <div class="custom-action-sound-controls">

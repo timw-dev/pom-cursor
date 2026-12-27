@@ -1219,6 +1219,183 @@ body.is-overlay {
   color: var(--text-muted);
 }
 
+/* Quick Presets Bar */
+.quick-presets-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.preset-pill {
+  flex: 1 1 auto;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.preset-pill:hover {
+  background: var(--bg-hover);
+}
+
+.preset-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: #c8912a;
+}
+
+/* Pet Squad Card */
+.squad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.squad-head .mini-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.squad-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.squad-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+}
+
+.squad-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.squad-name-input {
+  flex: 1;
+  min-width: 80px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.squad-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.squad-pack-select {
+  flex: 1 1 110px;
+  max-width: 150px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+
+.squad-size-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 110px;
+  min-width: 100px;
+}
+
+.squad-size-slider {
+  flex: 1;
+  min-width: 55px;
+}
+
+/* Pet Pack Bar & Action Studio v2 Tools */
+.pack-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+}
+
+.pack-select-row,
+.pack-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pack-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.create-pet-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.create-pet-input {
+  max-width: 260px;
+  flex: 1 1 180px;
+}
+
+.pack-prompt-input {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+
+.studio-action-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slice-feedback {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1f6b3b;
+}
+
+.slice-feedback.is-error {
+  color: #b43b2a;
+}
+
+.action-sound-toggle-row {
+  min-height: 24px;
+}
+
 /* On-Pet Right-Click Context Menu */
 .pet-context-menu {
   position: fixed;

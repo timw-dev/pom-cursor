@@ -137,6 +137,37 @@ export interface UiStrings {
   studioNextActionTitle: string;
   customBarkLabel: string;
   customPantLabel: string;
+  presetFocus: string;
+  presetPlayful: string;
+  presetSquad: string;
+  soundFreqLabel: string;
+  soundFreqOff: string;
+  soundFreqLow: string;
+  soundFreqNormal: string;
+  soundFreqHigh: string;
+  secSquad: string;
+  btnAddExtraPet: string;
+  squad3dHint: string;
+  squadEmptyHint: string;
+  squadModeWander: string;
+  squadModeCursor: string;
+  squadPackLabel: string;
+  squadSizeLabel: string;
+  packBarLabel: string;
+  packDefaultName: string;
+  btnCreatePet: string;
+  btnDeletePet: string;
+  newPetPlaceholder: string;
+  btnConfirmCreate: string;
+  btnCancel: string;
+  promptDescLabel: string;
+  promptDescDefault: string;
+  btnCopyPrompt: string;
+  btnCopiedPrompt: string;
+  btnSliceSheet: string;
+  sliceSuccessMsg: (n: number) => string;
+  sliceErrorMsg: string;
+  actionSoundToggleLabel: string;
   studioActions: Record<StudioActionId, StudioActionCopy>;
 }
 
@@ -261,9 +292,12 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       run_e_3: 'Chạy bước 3',
       climb_1: 'Leo bước 1',
       climb_2: 'Leo bước 2',
+      climb_3: 'Leo bước 3',
       sleep: 'Ngủ say',
+      sleep_2: 'Ngủ thở',
       stretch: 'Nằm dài',
-      bark: 'Sủa vui',
+      bark: 'Sủa vui 1',
+      bark_2: 'Sủa vui 2',
       paw_left: 'Vẫy chân trái',
       paw_right: 'Vẫy chân phải',
       sit_neat: 'Ngồi chụm chân',
@@ -272,11 +306,18 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       pant: 'Thè lưỡi vui',
       wake_1: 'Ngáp thức giấc',
       wake_2: 'Vươn mình dậy',
-      carried: 'Được bế lơ lửng',
-      fall: 'Rơi lơ lửng',
-      peek: 'Ngó nghiêng',
-      pet_happy: 'Mừng khi vuốt ve',
-      remind: 'Nhắc nghỉ ngơi',
+      carried_1: 'Bị bế 1',
+      carried_2: 'Bị bế 2',
+      carried_3: 'Bị bế 3',
+      fall_1: 'Rơi 1',
+      fall_2: 'Rơi 2',
+      peek_1: 'Ngó 1',
+      peek_2: 'Ngó 2',
+      pet_happy_1: 'Vuốt ve 1',
+      pet_happy_2: 'Vuốt ve 2',
+      pet_happy_3: 'Vuốt ve 3',
+      remind_1: 'Nhắc nghỉ 1',
+      remind_2: 'Nhắc nghỉ 2',
     },
     studioGroups: {
       all: 'Tất cả',
@@ -295,6 +336,37 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     studioNextActionTitle: 'Hành động tiếp',
     customBarkLabel: 'Âm thanh sủa riêng',
     customPantLabel: 'Tiếng thở nhẹ (mặc định)',
+    presetFocus: 'Tập trung làm việc',
+    presetPlayful: 'Đuổi chuột vui vẻ',
+    presetSquad: 'Nuôi đàn 2 bé',
+    soundFreqLabel: 'Tần suất tự phát',
+    soundFreqOff: 'Tắt tự phát',
+    soundFreqLow: 'Ít',
+    soundFreqNormal: 'Vừa',
+    soundFreqHigh: 'Nhiều',
+    secSquad: 'Đàn thú cưng',
+    btnAddExtraPet: '+ Thêm bé chơi cùng',
+    squad3dHint: 'Đàn thú cưng chỉ hoạt động ở chế độ Cún 2D để giữ 60 FPS mượt mà.',
+    squadEmptyHint: 'Chưa có bé phụ nào — bấm "+ Thêm bé chơi cùng" để nuôi tối đa 5 bé trên màn hình.',
+    squadModeWander: 'Tự chơi',
+    squadModeCursor: 'Đuổi trỏ',
+    squadPackLabel: 'Bộ Pet',
+    squadSizeLabel: 'Cỡ',
+    packBarLabel: 'Bộ Pet đang sửa',
+    packDefaultName: 'Pom mặc định',
+    btnCreatePet: '+ Tạo Pet mới',
+    btnDeletePet: 'Xóa Pet',
+    newPetPlaceholder: 'Tên bé cún mới (vd: Corgi Vàng)...',
+    btnConfirmCreate: 'Tạo',
+    btnCancel: 'Huỷ',
+    promptDescLabel: 'Mô tả Pet cho Prompt AI',
+    promptDescDefault: 'Black & Tan Pomeranian chibi dog',
+    btnCopyPrompt: 'Copy Prompt AI',
+    btnCopiedPrompt: 'Đã copy!',
+    btnSliceSheet: 'Cắt ảnh gộp',
+    sliceSuccessMsg: (n: number) => `Đã cắt & làm sạch ${n} khung hình!`,
+    sliceErrorMsg: 'Không thể tách nền từ ảnh gộp này. Hãy thử ảnh rõ nét trên nền sáng đồng nhất.',
+    actionSoundToggleLabel: 'Phát tiếng ở hành động này',
     studioActions: {
       run: {
         title: 'Chạy & Đi bộ',
@@ -303,8 +375,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       climb: {
         title: 'Leo cạnh cửa sổ',
-        recipe: 'Bám cạnh cửa sổ cao (mượn dáng chạy nghiêng nếu chưa nạp)',
-        frameLabels: ['Leo 1', 'Leo 2'],
+        recipe: 'Bám cạnh cửa sổ cao 3 khung 1→2→3→2 (mượn dáng chạy nghiêng nếu chưa nạp)',
+        frameLabels: ['Leo 1', 'Leo 2', 'Leo 3'],
       },
       roll: {
         title: 'Cuộn tròn lăn',
@@ -328,8 +400,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       sleep: {
         title: 'Ngủ',
-        recipe: 'Thở chậm thư thái kèm bong bóng Zzz khi đứng yên lâu',
-        frameLabels: ['Ngủ say'],
+        recipe: 'Thở chậm thư thái (tùy chọn 2 khung hít thở) kèm bong bóng Zzz',
+        frameLabels: ['Ngủ 1', 'Ngủ 2'],
       },
       wakeUp: {
         title: 'Thức dậy 2 nhịp',
@@ -343,8 +415,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       bark: {
         title: 'Sủa',
-        recipe: 'Bật nhảy kèm bong bóng Woof! và âm thanh sủa riêng',
-        frameLabels: ['Sủa vui'],
+        recipe: 'Bật nhảy (tùy chọn 2 khung) kèm bong bóng Woof! và âm thanh sủa riêng',
+        frameLabels: ['Sủa 1', 'Sủa 2'],
       },
       leftPaw: {
         title: 'Giơ chân trái',
@@ -363,28 +435,28 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       carried: {
         title: 'Bị bế lủng lẳng',
-        recipe: 'Đung đưa lơ lửng khi kéo bằng Găng tay (mượn giơ 2 chân nếu chưa nạp)',
-        frameLabels: ['Bị bế'],
+        recipe: 'Đung đưa 3 khung khi kéo bằng Găng tay (mượn giơ 2 chân nếu chưa nạp)',
+        frameLabels: ['Bị bế 1', 'Bị bế 2', 'Bị bế 3'],
       },
       fall: {
         title: 'Rơi từ trên cao',
-        recipe: 'Nghiêng người khi rơi xuống (mượn nằm dài nếu chưa nạp)',
-        frameLabels: ['Đang rơi'],
+        recipe: 'Chơi 2 khung nghiêng người khi rơi xuống (mượn nằm dài nếu chưa nạp)',
+        frameLabels: ['Rơi 1', 'Rơi 2'],
       },
       peek: {
         title: 'Nấp mép / Ngó trộm',
-        recipe: 'Ngó nghiêng từ mép màn hình (mượn ngồi chụm chân nếu chưa nạp)',
-        frameLabels: ['Ngó trộm'],
+        recipe: 'Ngó nghiêng 2 khung từ mép màn hình (mượn ngồi chụm chân nếu chưa nạp)',
+        frameLabels: ['Ngó 1', 'Ngó 2'],
       },
       petHappy: {
         title: 'Vuốt ve thích thú',
-        recipe: 'Nhún nhảy vui vẻ khi xoa đầu bằng Găng tay (mượn thè lưỡi nếu chưa nạp)',
-        frameLabels: ['Thích thú'],
+        recipe: 'Nhún nhảy 3 khung vui vẻ khi xoa đầu bằng Găng tay (mượn thè lưỡi nếu chưa nạp)',
+        frameLabels: ['Mừng 1', 'Mừng 2', 'Mừng 3'],
       },
       remind: {
         title: 'Nhắc nghỉ ngơi',
-        recipe: 'Bật dậy nhắc uống nước định kỳ (mượn giơ 2 chân / sủa nếu chưa nạp)',
-        frameLabels: ['Nhắc nghỉ'],
+        recipe: 'Bật dậy 2 khung nhắc uống nước định kỳ (mượn giơ 2 chân / sủa nếu chưa nạp)',
+        frameLabels: ['Nhắc 1', 'Nhắc 2'],
       },
     },
   },
@@ -508,9 +580,12 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       run_e_3: 'Run Step 3',
       climb_1: 'Climb Step 1',
       climb_2: 'Climb Step 2',
+      climb_3: 'Climb Step 3',
       sleep: 'Sleeping',
+      sleep_2: 'Sleep Breath',
       stretch: 'Lying Stretch',
-      bark: 'Barking',
+      bark: 'Barking 1',
+      bark_2: 'Barking 2',
       paw_left: 'Left Paw',
       paw_right: 'Right Paw',
       sit_neat: 'Neat Sit',
@@ -519,11 +594,18 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       pant: 'Happy Pant',
       wake_1: 'Yawning',
       wake_2: 'Waking Up',
-      carried: 'Carried',
-      fall: 'Falling',
-      peek: 'Peeking',
-      pet_happy: 'Happy Petted',
-      remind: 'Break Reminder',
+      carried_1: 'Carried 1',
+      carried_2: 'Carried 2',
+      carried_3: 'Carried 3',
+      fall_1: 'Falling 1',
+      fall_2: 'Falling 2',
+      peek_1: 'Peeking 1',
+      peek_2: 'Peeking 2',
+      pet_happy_1: 'Happy Petted 1',
+      pet_happy_2: 'Happy Petted 2',
+      pet_happy_3: 'Happy Petted 3',
+      remind_1: 'Remind 1',
+      remind_2: 'Remind 2',
     },
     studioGroups: {
       all: 'All',
@@ -542,6 +624,37 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     studioNextActionTitle: 'Next action',
     customBarkLabel: 'Custom bark sound',
     customPantLabel: 'Built-in pant sound',
+    presetFocus: 'Focus Work',
+    presetPlayful: 'Playful Chase',
+    presetSquad: '2-Pup Squad',
+    soundFreqLabel: 'Auto sound rate',
+    soundFreqOff: 'Off',
+    soundFreqLow: 'Low',
+    soundFreqNormal: 'Normal',
+    soundFreqHigh: 'High',
+    secSquad: 'Pet Squad',
+    btnAddExtraPet: '+ Add companion pup',
+    squad3dHint: 'Pet Squad runs in 2D Pup mode to keep animations at a smooth 60 FPS.',
+    squadEmptyHint: 'No extra pups yet — click "+ Add companion pup" to run up to 5 pets on screen.',
+    squadModeWander: 'Wander',
+    squadModeCursor: 'Chase',
+    squadPackLabel: 'Pet Pack',
+    squadSizeLabel: 'Size',
+    packBarLabel: 'Active Pet Pack',
+    packDefaultName: 'Default Pom',
+    btnCreatePet: '+ New Pet',
+    btnDeletePet: 'Delete Pet',
+    newPetPlaceholder: 'New pet name (e.g. Golden Corgi)...',
+    btnConfirmCreate: 'Create',
+    btnCancel: 'Cancel',
+    promptDescLabel: 'Pet description for AI Prompt',
+    promptDescDefault: 'Black & Tan Pomeranian chibi dog',
+    btnCopyPrompt: 'Copy AI Prompt',
+    btnCopiedPrompt: 'Copied!',
+    btnSliceSheet: 'Slice Sheet',
+    sliceSuccessMsg: (n: number) => `Sliced & cleaned ${n} frames!`,
+    sliceErrorMsg: 'Could not clean this sprite sheet. Try a clear sheet on a solid light background.',
+    actionSoundToggleLabel: 'Play sound on this action',
     studioActions: {
       run: {
         title: 'Run & Walk',
@@ -550,8 +663,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       climb: {
         title: 'Window Climb',
-        recipe: 'Climbs tall window edges (tilts run frames until uploaded)',
-        frameLabels: ['Climb 1', 'Climb 2'],
+        recipe: 'Climbs tall edges in 3 frames 1→2→3→2 (tilts run frames until uploaded)',
+        frameLabels: ['Climb 1', 'Climb 2', 'Climb 3'],
       },
       roll: {
         title: 'Roll',
@@ -575,8 +688,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       sleep: {
         title: 'Sleep',
-        recipe: 'Calm breathing loop with floating Zzz bubbles',
-        frameLabels: ['Sleep'],
+        recipe: 'Calm breathing loop (optional 2nd frame) with floating Zzz bubbles',
+        frameLabels: ['Sleep 1', 'Sleep 2'],
       },
       wakeUp: {
         title: 'Wake Up',
@@ -590,8 +703,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       bark: {
         title: 'Bark',
-        recipe: 'Quick hop with Woof! bubble and custom bark sound',
-        frameLabels: ['Bark'],
+        recipe: 'Quick hop (optional 2nd frame) with Woof! bubble and custom bark sound',
+        frameLabels: ['Bark 1', 'Bark 2'],
       },
       leftPaw: {
         title: 'Left Paw',
@@ -610,28 +723,28 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       },
       carried: {
         title: 'Carried',
-        recipe: 'Sways gently while dragged by Glove (falls back to both paws)',
-        frameLabels: ['Carried'],
+        recipe: 'Sways in 3 frames while dragged by Glove (falls back to both paws)',
+        frameLabels: ['Carried 1', 'Carried 2', 'Carried 3'],
       },
       fall: {
         title: 'Falling',
-        recipe: 'Tilts downward during mid-air drop (falls back to stretch)',
-        frameLabels: ['Falling'],
+        recipe: '2-frame mid-air drop tilt (falls back to stretch)',
+        frameLabels: ['Falling 1', 'Falling 2'],
       },
       peek: {
         title: 'Peeking',
-        recipe: 'Peeks from screen edges (falls back to neat sit)',
-        frameLabels: ['Peeking'],
+        recipe: '2-frame peek from screen edges (falls back to neat sit)',
+        frameLabels: ['Peeking 1', 'Peeking 2'],
       },
       petHappy: {
         title: 'Happy Petted',
-        recipe: 'Joyful hop when head-petted with Glove (falls back to pant + custom yip)',
-        frameLabels: ['Happy Petted'],
+        recipe: '3-frame joyful hop when head-petted with Glove (falls back to pant + custom yip)',
+        frameLabels: ['Happy 1', 'Happy 2', 'Happy 3'],
       },
       remind: {
         title: 'Break Reminder',
-        recipe: 'Perks up for periodic water & eye breaks (falls back to paws/bark)',
-        frameLabels: ['Remind'],
+        recipe: '2-frame perked hop for water & eye breaks (falls back to paws/bark)',
+        frameLabels: ['Remind 1', 'Remind 2'],
       },
     },
   },

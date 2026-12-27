@@ -1,4 +1,5 @@
 mod mouse;
+mod pet_store;
 mod settings;
 mod win_cursor;
 mod window_tracker;
@@ -380,7 +381,16 @@ pub fn run() {
             toggle_pet_cursor_cmd,
             is_native_toy_cursor_supported,
             restore_system_cursor,
-            set_overlay_interactive
+            set_overlay_interactive,
+            pet_store::list_pet_packs,
+            pet_store::create_pet_pack,
+            pet_store::delete_pet_pack,
+            pet_store::load_pet_pack_assets,
+            pet_store::save_pet_sprite_file,
+            pet_store::delete_pet_sprite_file,
+            pet_store::save_pet_sound_file,
+            pet_store::delete_pet_sound_file,
+            pet_store::reset_pet_pack_overrides
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

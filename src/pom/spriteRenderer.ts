@@ -27,6 +27,8 @@ export interface SpriteRenderOptions {
   poseHint?: SpritePoseHint;
   /** Vertical window-edge climbing side (-1 left wall, 1 right wall) */
   climbSide?: -1 | 1;
+  /** Optional Pet Pack ID for multi-pet / custom pack rendering */
+  petPackId?: string;
 }
 
 export type SpriteRenderParams = SpriteRenderOptions;
@@ -90,57 +92,118 @@ const BESPOKE_SPRITES = [
   'wake_2',
 ] as const;
 
+const DEFAULT_PACK_ID = 'builtin-pom';
 const imageCache = new Map<string, HTMLImageElement>();
-const customImageCache = new Map<string, { dataUrl: string; img: HTMLImageElement }>();
+const petPackSpriteCaches = new Map<string, Map<string, { dataUrl: string; img: HTMLImageElement }>>();
 let preloadStarted = false;
 
 const PHASE4_PREVIEW_FALLBACK: Record<string, string> = {
   carried: './sprites/a3/paw_both.png',
+  carried_1: './sprites/a3/paw_both.png',
+  carried_2: './sprites/a3/paw_both.png',
+  carried_3: './sprites/a3/paw_both.png',
   fall: './sprites/a3/stretch.png',
+  fall_1: './sprites/a3/stretch.png',
+  fall_2: './sprites/a3/stretch.png',
   peek: './sprites/a3/sit_neat.png',
+  peek_1: './sprites/a3/sit_neat.png',
+  peek_2: './sprites/a3/sit_neat.png',
   pet_happy: './sprites/a3/pant.png',
+  pet_happy_1: './sprites/a3/pant.png',
+  pet_happy_2: './sprites/a3/pant.png',
+  pet_happy_3: './sprites/a3/pant.png',
   climb_1: './sprites/a3/run_e_1.png',
-  climb_2: './sprites/a3/run_e_3.png',
+  climb_2: './sprites/a3/run_e_2.png',
+  climb_3: './sprites/a3/run_e_3.png',
   remind: './sprites/a3/paw_both.png',
+  remind_1: './sprites/a3/paw_both.png',
+  remind_2: './sprites/a3/bark.png',
+  sleep_2: './sprites/a3/sleep.png',
+  bark_2: './sprites/a3/bark.png',
 };
 
-export function setCustomSprites(map: Record<string, string>): void {
+function isValidSpriteSrc(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    (url.startsWith('data:image/') ||
+      url.startsWith('blob:') ||
+      url.startsWith('asset:') ||
+      url.startsWith('http://asset.localhost') ||
+      url.startsWith('https://asset.localhost'))
+  );
+}
+
+function getPackCache(petId: string): Map<string, { dataUrl: string; img: HTMLImageElement }> {
+  const id = petId.trim() || DEFAULT_PACK_ID;
+  let cache = petPackSpriteCaches.get(id);
+  if (!cache) {
+    cache = new Map();
+    petPackSpriteCaches.set(id, cache);
+  }
+  return cache;
+}
+
+export function setPetPackSprites(petId: string, map: Record<string, string>): void {
+  const cache = getPackCache(petId);
   const nextKeys = new Set(Object.keys(map));
-  for (const existingKey of customImageCache.keys()) {
+  for (const existingKey of cache.keys()) {
     if (!nextKeys.has(existingKey)) {
-      customImageCache.delete(existingKey);
+      cache.delete(existingKey);
     }
   }
   for (const [key, dataUrl] of Object.entries(map)) {
-    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) continue;
-    const prev = customImageCache.get(key);
+    if (!isValidSpriteSrc(dataUrl)) continue;
+    const prev = cache.get(key);
     if (prev && prev.dataUrl === dataUrl) continue;
     const img = new Image();
     img.decoding = 'async';
     img.src = dataUrl;
-    customImageCache.set(key, { dataUrl, img });
+    cache.set(key, { dataUrl, img });
   }
 }
 
-export function getSpritePreviewUrl(key: string): string {
-  const custom = customImageCache.get(key);
+export function setCustomSprites(map: Record<string, string>): void {
+  setPetPackSprites(DEFAULT_PACK_ID, map);
+}
+
+export function getSpritePreviewUrl(key: string, petPackId?: string): string {
+  const cache = petPackSpriteCaches.get(petPackId?.trim() || DEFAULT_PACK_ID);
+  const custom = cache?.get(key);
   if (custom?.dataUrl) {
     return custom.dataUrl;
   }
   return PHASE4_PREVIEW_FALLBACK[key] ?? `./sprites/a3/${key}.png`;
 }
 
-function isCustomSpriteReady(key: string): boolean {
-  const custom = customImageCache.get(key);
+function isCustomSpriteReady(key: string, petPackId?: string): boolean {
+  const cache = petPackSpriteCaches.get(petPackId?.trim() || DEFAULT_PACK_ID);
+  const custom = cache?.get(key);
   return Boolean(custom && custom.img.complete && custom.img.naturalWidth > 0);
 }
 
-function resolveSpriteImage(key: string): HTMLImageElement | undefined {
-  const custom = customImageCache.get(key);
+function resolveSpriteImage(key: string, petPackId?: string): HTMLImageElement | undefined {
+  const cache = petPackSpriteCaches.get(petPackId?.trim() || DEFAULT_PACK_ID);
+  const custom = cache?.get(key);
   if (custom && custom.img.complete && custom.img.naturalWidth > 0) {
     return custom.img;
   }
   return imageCache.get(key);
+}
+
+function pickPingPongMultiFrame(
+  keys: readonly string[],
+  timeMs: number,
+  cycleMs: number,
+  petPackId?: string,
+): string | null {
+  const ready = keys.filter((k) => isCustomSpriteReady(k, petPackId));
+  if (ready.length === 0) return null;
+  if (ready.length === 1) return ready[0];
+  const sequence =
+    ready.length >= 3 ? [ready[0], ready[1], ready[2], ready[1]] : [ready[0], ready[1]];
+  const phase = (((timeMs % cycleMs) + cycleMs) % cycleMs) / cycleMs;
+  const idx = Math.min(sequence.length - 1, Math.floor(phase * sequence.length));
+  return sequence[idx];
 }
 
 export function preloadSprites(): void {
@@ -217,6 +280,7 @@ export function renderSpritePomeranian(
     yawRad,
     poseHint,
     climbSide,
+    petPackId,
   } = opts;
 
   ctx.save();
@@ -246,7 +310,14 @@ export function renderSpritePomeranian(
   if (poseHint === 'carried') {
     const cycle = 900;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
-    spriteKey = isCustomSpriteReady('carried') ? 'carried' : 'paw_both';
+    const multiKey = pickPingPongMultiFrame(
+      ['carried_1', 'carried_2', 'carried_3'],
+      timeMs,
+      780,
+      petPackId,
+    );
+    spriteKey =
+      multiKey ?? (isCustomSpriteReady('carried', petPackId) ? 'carried' : 'paw_both');
     mirror = cosY < 0;
     tiltRad = Math.sin(phase * Math.PI * 2) * 0.085;
     bounceY = Math.sin(phase * Math.PI * 4) * 0.015 * sizePx;
@@ -254,7 +325,8 @@ export function renderSpritePomeranian(
     scaleY = 0.86;
     shadowScale = 0.35;
   } else if (poseHint === 'fall') {
-    spriteKey = isCustomSpriteReady('fall') ? 'fall' : 'stretch';
+    const multiKey = pickPingPongMultiFrame(['fall_1', 'fall_2'], timeMs, 520, petPackId);
+    spriteKey = multiKey ?? (isCustomSpriteReady('fall', petPackId) ? 'fall' : 'stretch');
     mirror = cosY < 0;
     tiltRad = (mirror ? -1 : 1) * 0.16 + Math.sin(timeMs * 0.018) * 0.075;
     scaleX = 0.84;
@@ -264,7 +336,8 @@ export function renderSpritePomeranian(
     const cycle = 1800;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
     const sway = Math.sin(phase * Math.PI * 2);
-    spriteKey = isCustomSpriteReady('peek') ? 'peek' : 'sit_neat';
+    const multiKey = pickPingPongMultiFrame(['peek_1', 'peek_2'], timeMs, 1400, petPackId);
+    spriteKey = multiKey ?? (isCustomSpriteReady('peek', petPackId) ? 'peek' : 'sit_neat');
     mirror = cosY < 0;
     const uniform = 0.84 * (1 + sway * 0.012);
     scaleX = uniform;
@@ -275,7 +348,14 @@ export function renderSpritePomeranian(
     const cycle = 480;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
     const hop = Math.abs(Math.sin(phase * Math.PI * 2));
-    spriteKey = isCustomSpriteReady('pet_happy') ? 'pet_happy' : 'pant';
+    const multiKey = pickPingPongMultiFrame(
+      ['pet_happy_1', 'pet_happy_2', 'pet_happy_3'],
+      timeMs,
+      540,
+      petPackId,
+    );
+    spriteKey =
+      multiKey ?? (isCustomSpriteReady('pet_happy', petPackId) ? 'pet_happy' : 'pant');
     mirror = cosY > 0.25;
     bounceY = -hop * 0.03 * sizePx;
     const uniform = 0.85 * (1 + hop * 0.016);
@@ -287,11 +367,14 @@ export function renderSpritePomeranian(
     const cycle = 760;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
     const hop = Math.max(0, Math.sin(phase * Math.PI * 2));
-    spriteKey = isCustomSpriteReady('remind')
-      ? 'remind'
-      : action === 'bark'
-        ? 'bark'
-        : 'paw_both';
+    const multiKey = pickPingPongMultiFrame(['remind_1', 'remind_2'], timeMs, 640, petPackId);
+    spriteKey =
+      multiKey ??
+      (isCustomSpriteReady('remind', petPackId)
+        ? 'remind'
+        : action === 'bark'
+          ? 'bark'
+          : 'paw_both');
     mirror = cosY < 0;
     bounceY = -hop * 0.04 * sizePx;
     const uniform = 0.86 * (1 + hop * 0.016);
@@ -301,17 +384,17 @@ export function renderSpritePomeranian(
     shadowScale = 0.86 * (1 - hop * 0.12);
   } else if (poseHint === 'climb' || climbSide !== undefined) {
     const effSide: -1 | 1 = climbSide ?? (cosY < 0 ? 1 : -1);
-    const hasClimb1 = isCustomSpriteReady('climb_1');
-    const hasClimb2 = isCustomSpriteReady('climb_2');
+    const climbKey = pickPingPongMultiFrame(
+      ['climb_1', 'climb_2', 'climb_3'],
+      tEff,
+      440,
+      petPackId,
+    );
 
-    if (hasClimb1 || hasClimb2) {
-      const cycleMs = 420;
+    if (climbKey) {
+      const cycleMs = 440;
       const phase = (((tEff % cycleMs) + cycleMs) % cycleMs) / cycleMs;
-      if (hasClimb1 && hasClimb2) {
-        spriteKey = phase < 0.5 ? 'climb_1' : 'climb_2';
-      } else {
-        spriteKey = hasClimb1 ? 'climb_1' : 'climb_2';
-      }
+      spriteKey = climbKey;
       mirror = effSide === 1;
       const ang = phase * Math.PI * 2;
       bounceY = Math.sin(ang) * 0.018 * sizePx;
@@ -427,7 +510,7 @@ export function renderSpritePomeranian(
   } else if (action === 'sleep') {
     const cycle = ACTION_CYCLE_MS.sleep;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
-    spriteKey = 'sleep';
+    spriteKey = isCustomSpriteReady('sleep_2', petPackId) && phase >= 0.5 ? 'sleep_2' : 'sleep';
     mirror = cosY < 0;
     const uniform = 0.86 * (1 + Math.sin(phase * Math.PI * 2) * 0.014);
     scaleX = uniform;
@@ -469,7 +552,7 @@ export function renderSpritePomeranian(
     const cycle = ACTION_CYCLE_MS.bark;
     const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
     const hop = Math.max(0, Math.sin(phase * Math.PI * 2));
-    spriteKey = 'bark';
+    spriteKey = isCustomSpriteReady('bark_2', petPackId) && phase >= 0.48 ? 'bark_2' : 'bark';
     mirror = cosY < 0;
     bounceY = -hop * 0.06 * sizePx;
     scaleX = 0.84;
@@ -549,10 +632,10 @@ export function renderSpritePomeranian(
     ctx.fill();
   }
 
-  const primaryImg = resolveSpriteImage(spriteKey);
+  const primaryImg = resolveSpriteImage(spriteKey, petPackId);
   const primaryReady = Boolean(primaryImg && primaryImg.complete && primaryImg.naturalWidth > 0);
   const fallbackMeta = CANONICAL_MAP[activeDir];
-  const fallbackImg = !primaryReady ? resolveSpriteImage(`sit_${fallbackMeta.canon}`) : undefined;
+  const fallbackImg = !primaryReady ? resolveSpriteImage(`sit_${fallbackMeta.canon}`, petPackId) : undefined;
   const fallbackReady = Boolean(fallbackImg && fallbackImg.complete && fallbackImg.naturalWidth > 0);
 
   if (primaryReady && primaryImg) {

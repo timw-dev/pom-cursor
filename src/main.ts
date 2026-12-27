@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import './style.css';
 import { renderBonePlusPomeranian } from './pom/bonePlusRenderer';
 import { sampleBonePose } from './pom/boneRig';
@@ -8,34 +8,59 @@ import { ACTION_CYCLE_MS, ALL_ACTIONS } from './pom/boneTypes';
 import { ENGINE_BONE_CONFIG, PomEngine } from './pom/engine';
 import type { Lang, StudioActionId, StudioGroup } from './pom/i18n';
 import { UI_STRINGS } from './pom/i18n';
+import type { PetPackAssets, PetPackMeta } from './pom/petPacks';
+import {
+  applyPackAssetsToRuntime,
+  createPetPack,
+  deletePetPack,
+  deletePetSpriteFile,
+  listPetPacks,
+  loadPetPackAssets,
+  savePetSoundFile,
+  savePetSpriteFile,
+} from './pom/petPacks';
 import type {
   BallColor,
   BoneColor,
   CompanionMode,
   CursorMode,
+  ExtraPetConfig,
   IdleBehavior,
   PomSettings,
   PointerMode,
+  SoundFrequency,
   WanderCursorReaction,
   WanderTool,
 } from './pom/settings';
 import {
   BALL_COLORS,
   BONE_COLORS,
+  BUILTIN_PET_ID,
   DEFAULT_SETTINGS,
   MAX_CUSTOM_SOUND_DATA_URL_LEN,
   MAX_CUSTOM_SOUND_NAME_LEN,
   MAX_CUSTOM_SPRITE_DATA_URL_LEN,
+  MAX_EXTRA_PETS,
   clampSettings,
+  isActionSoundEnabled,
   loadSettings,
   saveSettings,
 } from './pom/settings';
-import { playPant, playPuppyBark, playYawn, playYip, setCustomSound, unlockAudio } from './pom/sound';
+import { sliceAndCleanSpriteSheet } from './pom/sheetSlicer';
+import {
+  playPant,
+  playPuppyBark,
+  playYawn,
+  playYip,
+  setCustomSound,
+  unlockAudio,
+} from './pom/sound';
 import {
   getSpritePreviewUrl,
   preloadSprites,
   renderSpritePomeranian,
   setCustomSprites,
+  setPetPackSprites,
 } from './pom/spriteRenderer';
 import type { SpriteDirection, SpritePoseHint } from './pom/spriteRenderer';
 
@@ -50,6 +75,7 @@ interface StudioActionDef {
   hasNativeFrames: boolean;
   frames: readonly { key: string }[];
   audioType?: 'bark' | 'yip' | 'yawn' | 'pant';
+  actionSoundKey?: 'bark' | 'pant' | 'petHappy' | 'wakeUp' | 'remind';
 }
 
 const STUDIO_ACTIONS: readonly StudioActionDef[] = [
@@ -68,7 +94,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     poseHint: 'climb',
     climbSide: -1,
     hasNativeFrames: false,
-    frames: [{ key: 'climb_1' }, { key: 'climb_2' }],
+    frames: [{ key: 'climb_1' }, { key: 'climb_2' }, { key: 'climb_3' }],
   },
   {
     id: 'roll',
@@ -92,6 +118,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     hasNativeFrames: true,
     frames: [{ key: 'pant' }],
     audioType: 'pant',
+    actionSoundKey: 'pant',
   },
   {
     id: 'lieDown',
@@ -105,7 +132,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     group: 'rest',
     renderAction: 'sleep',
     hasNativeFrames: true,
-    frames: [{ key: 'sleep' }],
+    frames: [{ key: 'sleep' }, { key: 'sleep_2' }],
   },
   {
     id: 'wakeUp',
@@ -114,6 +141,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     hasNativeFrames: true,
     frames: [{ key: 'wake_1' }, { key: 'wake_2' }],
     audioType: 'yawn',
+    actionSoundKey: 'wakeUp',
   },
   {
     id: 'stretch',
@@ -128,8 +156,9 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     group: 'interact',
     renderAction: 'bark',
     hasNativeFrames: true,
-    frames: [{ key: 'bark' }],
+    frames: [{ key: 'bark' }, { key: 'bark_2' }],
     audioType: 'bark',
+    actionSoundKey: 'bark',
   },
   {
     id: 'leftPaw',
@@ -159,7 +188,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     renderAction: 'bothPaws',
     poseHint: 'carried',
     hasNativeFrames: false,
-    frames: [{ key: 'carried' }],
+    frames: [{ key: 'carried_1' }, { key: 'carried_2' }, { key: 'carried_3' }],
   },
   {
     id: 'fall',
@@ -167,7 +196,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     renderAction: 'bothPaws',
     poseHint: 'fall',
     hasNativeFrames: false,
-    frames: [{ key: 'fall' }],
+    frames: [{ key: 'fall_1' }, { key: 'fall_2' }],
   },
   {
     id: 'peek',
@@ -175,7 +204,7 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     renderAction: 'sit',
     poseHint: 'peek',
     hasNativeFrames: false,
-    frames: [{ key: 'peek' }],
+    frames: [{ key: 'peek_1' }, { key: 'peek_2' }],
   },
   {
     id: 'petHappy',
@@ -183,8 +212,9 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     renderAction: 'pant',
     poseHint: 'petHappy',
     hasNativeFrames: false,
-    frames: [{ key: 'pet_happy' }],
+    frames: [{ key: 'pet_happy_1' }, { key: 'pet_happy_2' }, { key: 'pet_happy_3' }],
     audioType: 'yip',
+    actionSoundKey: 'petHappy',
   },
   {
     id: 'remind',
@@ -192,9 +222,74 @@ const STUDIO_ACTIONS: readonly StudioActionDef[] = [
     renderAction: 'bothPaws',
     poseHint: 'remind',
     hasNativeFrames: false,
-    frames: [{ key: 'remind' }],
+    frames: [{ key: 'remind_1' }, { key: 'remind_2' }],
+    audioType: 'bark',
+    actionSoundKey: 'remind',
   },
 ] as const;
+
+const ACTION_PROMPT_HINTS: Record<StudioActionId, string> = {
+  run: '3-frame side-view running cycle facing right (stride extend, mid-air leap, tuck/push-off)',
+  climb: '3-frame vertical climbing cycle facing right (left paw reach up, pull up, right paw reach up)',
+  roll: 'Single pose curled into a tight cute ball centered in the square for smooth 360-degree rolling',
+  sit: '3 angles sitting calmly (3/4 front-right SE, straight front S, side profile E)',
+  pant: 'Single happy sitting pose with tongue out panting happily, facing 3/4 front-right',
+  lieDown: 'Single relaxed lying-down pose resting paws forward on the ground, facing right',
+  sleep: '2-frame peaceful curled-up sleeping breathing cycle (eyes closed, chest down -> chest gently raised)',
+  wakeUp: '2-frame waking up sequence (Frame 1: big sleepy yawn stretching; Frame 2: perked up awake & alert)',
+  stretch: 'Single playful front-paw play-bow / upward stretch pose',
+  bark: '2-frame playful barking hop (Frame 1: crouching inhale; Frame 2: energetic bounce with mouth open)',
+  leftPaw: 'Single cute sitting pose waving left front paw up warmly',
+  rightPaw: 'Single cute sitting pose waving right front paw up warmly',
+  bothPaws: 'Single neat sitting pose lifting both front paws up together happily',
+  carried: '3-frame dangling mid-air carried-by-scruff/collar sway (center dangle, gentle sway left, gentle sway right)',
+  fall: '2-frame mid-air falling pose (Frame 1: surprised spread paws; Frame 2: tumbling lean downward)',
+  peek: '2-frame peeking curiously from behind an edge (Frame 1: shy half-peek; Frame 2: curious wide-eyed lean)',
+  petHappy: '3-frame joyful head-petted reaction (eyes squint happily -> happy bounce -> ecstatic wiggle)',
+  remind: '2-frame alert break-reminder pose (Frame 1: attentive sit; Frame 2: perked up waving paw to remind user)',
+};
+
+function buildActionAiPrompt(def: StudioActionDef, rawPetDesc: string): string {
+  const petDesc = rawPetDesc.trim() || 'Black & Tan Pomeranian chibi dog';
+  const count = def.frames.length;
+  const poseGuide = ACTION_PROMPT_HINTS[def.id];
+  const layoutLine =
+    count === 1
+      ? 'Layout: 1x1 single centered character pose inside a square canvas.'
+      : `Layout: Horizontal 1x${count} sprite sheet strip with ${count} evenly spaced equal-width panels side-by-side in a single row (NO grid borders or divider lines).`;
+  return [
+    `Create a 2D chibi desktop companion game sprite for: ${petDesc}.`,
+    layoutLine,
+    `Action (${def.id}): ${poseGuide}.`,
+    'Style: Clean bold dark-ink outline, soft cel-shading, thick crisp white die-cut sticker border around the character, solid uniform warm light-beige background (#ECEBE6).',
+    'Constraints: Keep proportions, colors, and scale strictly consistent across panels. NO text captions, NO numbers, NO speech bubbles, NO extra props or sparkles.',
+  ].join('\n');
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 const STUDIO_ACTION_BY_ID = new Map<StudioActionId, StudioActionDef>(
   STUDIO_ACTIONS.map((a) => [a.id, a]),
@@ -388,8 +483,87 @@ async function initOverlayMode(): Promise<void> {
 
   const engine = new PomEngine(window.innerWidth, window.innerHeight, true);
   engine.setIdleAudioEnabled(true);
+  engine.petPackId = settings.activePetId;
   let lastOverlayRenderTs = 0;
   let nativeToyCursorSupported = false;
+
+  interface ExtraPetSlot {
+    configId: string;
+    engine: PomEngine;
+    canvas: HTMLCanvasElement;
+    lastRenderTs: number;
+  }
+  const extraPool: ExtraPetSlot[] = [];
+
+  function makeExtraSettings(extraCfg: ExtraPetConfig): PomSettings {
+    return {
+      ...settings,
+      companionMode: extraCfg.companionMode,
+      petSize: extraCfg.petSize,
+      idleBehavior: extraCfg.idleBehavior,
+      activePetId: extraCfg.petPackId,
+      pointerMode:
+        extraCfg.companionMode === 'cursor' && settings.pointerMode === 'pet'
+          ? 'bone'
+          : settings.pointerMode,
+    };
+  }
+
+  async function refreshNeededPetPacks(): Promise<void> {
+    const ids = new Set<string>([settings.activePetId]);
+    for (const ep of settings.extraPets) {
+      ids.add(ep.petPackId);
+    }
+    await Promise.all(Array.from(ids).map((id) => loadPetPackAssets(id, settings)));
+  }
+
+  function syncExtraPetPool(): void {
+    const allowExtras =
+      settings.cursorMode === 'illustrated' && settings.extraPets.length > 0;
+    const desired = allowExtras ? settings.extraPets.slice(0, MAX_EXTRA_PETS) : [];
+    const desiredIds = new Set(desired.map((ep) => ep.id));
+
+    for (let i = extraPool.length - 1; i >= 0; i--) {
+      if (!desiredIds.has(extraPool[i].configId)) {
+        extraPool[i].canvas.remove();
+        extraPool.splice(i, 1);
+      }
+    }
+
+    const w = Math.max(80, window.innerWidth);
+    const h = Math.max(80, window.innerHeight);
+
+    desired.forEach((ep, idx) => {
+      let slot = extraPool.find((s) => s.configId === ep.id);
+      if (!slot) {
+        const extraEngine = new PomEngine(w, h, true);
+        extraEngine.setIdleAudioEnabled(true);
+        const offsetAngle = ((idx + 1) * Math.PI) / 3;
+        extraEngine.petX = Math.max(
+          28,
+          Math.min(w - 28, w * (0.28 + 0.16 * idx) + Math.cos(offsetAngle) * 48),
+        );
+        extraEngine.petY = Math.max(28, h - Math.max(22, ep.petSize * 0.42));
+
+        const extraCanvas = document.createElement('canvas');
+        extraCanvas.className = 'overlay-pet';
+        extraCanvas.setAttribute('aria-hidden', 'true');
+        if (overlayRoot) {
+          overlayRoot.appendChild(extraCanvas);
+        }
+        slot = { configId: ep.id, engine: extraEngine, canvas: extraCanvas, lastRenderTs: 0 };
+        extraPool.push(slot);
+      }
+      slot.engine.petPackId = ep.petPackId;
+      slot.engine.resize(w, h);
+      slot.engine.setNativeToyCursorActive(true);
+      prepareHiDpiCanvas(slot.canvas, ep.petSize);
+      slot.lastRenderTs = 0;
+    });
+  }
+
+  void refreshNeededPetPacks();
+  syncExtraPetPool();
 
   if (isTauri()) {
     try {
@@ -415,6 +589,10 @@ async function initOverlayMode(): Promise<void> {
     engine.resize(w, h);
     prepareHiDpiCanvas(fxCanvas, w, h);
     prepareHiDpiCanvas(petCanvas, settings.petSize);
+    for (const slot of extraPool) {
+      slot.engine.resize(w, h);
+      slot.lastRenderTs = 0;
+    }
     lastOverlayRenderTs = 0;
   }
 
@@ -572,6 +750,9 @@ async function initOverlayMode(): Promise<void> {
       }
 
       engine.onPointerMove(payload.x, payload.y);
+      for (const slot of extraPool) {
+        slot.engine.onPointerMove(payload.x, payload.y);
+      }
       const suppressGloveMenuRightClick =
         menuOpen ||
         (settings.companionMode === 'wander' &&
@@ -597,6 +778,21 @@ async function initOverlayMode(): Promise<void> {
         );
       } else {
         engine.setWanderPlatform(null, false);
+      }
+      for (const slot of extraPool) {
+        const epCfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+        if (
+          epCfg?.companionMode === 'wander' &&
+          settings.windowPerchEnabled &&
+          payload.visible
+        ) {
+          slot.engine.setWanderPlatform(
+            { x: payload.x, y: payload.y, width: payload.width, height: payload.height },
+            payload.shaken,
+          );
+        } else {
+          slot.engine.setWanderPlatform(null, false);
+        }
       }
     });
 
@@ -627,36 +823,68 @@ async function initOverlayMode(): Promise<void> {
       }
     });
 
-    void listen<Partial<PomSettings>>('settings-updated', ({ payload }) => {
-      if (payload && typeof payload === 'object') {
-        settings = clampSettings({ ...settings, ...payload });
-        setCustomSound(settings.customSoundDataUrl);
-        setCustomSprites(settings.customSprites);
-        syncContextMenuLabels();
-        syncNativeToyCursor();
-        if (settings.cursorMode === 'normal') {
-          closePetContextMenu();
-        }
-        if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
-          engine.setWanderPlatform(null, false);
-        }
-        if (
-          settings.companionMode !== 'wander' ||
-          settings.wanderTool !== 'glove' ||
-          settings.cursorMode === 'normal'
-        ) {
-          if (isOverlayGloveDragging) {
-            engine.endGloveDrag();
-          }
-          isOverlayGloveDragging = false;
-          syncOverlayInteractive(false);
-        }
-        lastOverlayRenderTs = 0;
+    function applyIncomingOverlaySettings(payload: Partial<PomSettings>): void {
+      settings = clampSettings({ ...settings, ...payload });
+      engine.petPackId = settings.activePetId;
+      setCustomSound(settings.customSoundDataUrl);
+      setCustomSprites(settings.customSprites);
+      void refreshNeededPetPacks();
+      syncExtraPetPool();
+      syncContextMenuLabels();
+      syncNativeToyCursor();
+      if (settings.cursorMode === 'normal') {
+        closePetContextMenu();
       }
+      if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
+        engine.setWanderPlatform(null, false);
+      }
+      if (
+        settings.companionMode !== 'wander' ||
+        settings.wanderTool !== 'glove' ||
+        settings.cursorMode === 'normal'
+      ) {
+        if (isOverlayGloveDragging) {
+          engine.endGloveDrag();
+        }
+        isOverlayGloveDragging = false;
+        syncOverlayInteractive(false);
+      }
+      lastOverlayRenderTs = 0;
+    }
+
+    void listen<Partial<PomSettings>>('settings-updated', async ({ payload }) => {
+      if (payload && typeof payload === 'object') {
+        const mergedFromStorage = await loadSettings();
+        applyIncomingOverlaySettings({
+          ...payload,
+          activePetId: payload.activePetId ?? mergedFromStorage.activePetId,
+          soundFrequency: payload.soundFrequency ?? mergedFromStorage.soundFrequency,
+          actionSoundsEnabled:
+            payload.actionSoundsEnabled ?? mergedFromStorage.actionSoundsEnabled,
+          extraPets: payload.extraPets ?? mergedFromStorage.extraPets,
+        });
+      }
+    });
+
+    void listen<Partial<PomSettings>>('pom-extra-sync', ({ payload }) => {
+      if (payload && typeof payload === 'object') {
+        applyIncomingOverlaySettings(payload);
+      }
+    });
+
+    void listen<{ petId?: string }>('pet-pack-updated', () => {
+      void refreshNeededPetPacks().then(() => {
+        lastOverlayRenderTs = 0;
+      });
     });
   } else {
     // Graceful browser preview fallback when testing ?view=overlay directly
-    window.addEventListener('pointermove', (e) => engine.onPointerMove(e.clientX, e.clientY));
+    window.addEventListener('pointermove', (e) => {
+      engine.onPointerMove(e.clientX, e.clientY);
+      for (const slot of extraPool) {
+        slot.engine.onPointerMove(e.clientX, e.clientY);
+      }
+    });
     window.addEventListener('click', (e) => {
       if (!petContextMenu.contains(e.target as Node)) engine.onLeftClick();
     });
@@ -755,6 +983,9 @@ async function initOverlayMode(): Promise<void> {
 
     if (settings.cursorMode === 'normal') {
       petCanvas.hidden = true;
+      for (const slot of extraPool) {
+        slot.canvas.hidden = true;
+      }
       const fxCtx = prepareHiDpiCanvas(fxCanvas, window.innerWidth, window.innerHeight);
       fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       requestAnimationFrame(tickOverlay);
@@ -764,8 +995,48 @@ async function initOverlayMode(): Promise<void> {
     petCanvas.hidden = false;
     engine.step(dtMs / 1000, dtMs, now, settings);
 
-    // Throttle render to 4 FPS during deep sleep
-    const minInterval = engine.shouldThrottle4Fps() ? 240 : 0;
+    const activeExtras: Array<{ slot: ExtraPetSlot; cfg: ExtraPetConfig; extraSettings: PomSettings }> = [];
+    if (settings.cursorMode === 'illustrated') {
+      for (const slot of extraPool) {
+        const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+        if (!cfg) {
+          slot.canvas.hidden = true;
+          continue;
+        }
+        slot.canvas.hidden = false;
+        const extraSettings = makeExtraSettings(cfg);
+        slot.engine.step(dtMs / 1000, dtMs, now, extraSettings);
+        activeExtras.push({ slot, cfg, extraSettings });
+      }
+
+      // Pairwise Wander peer greeting ("♥" + pant / leftPaw)
+      const wanderParticipants: Array<{ eng: PomEngine; cfg: PomSettings }> = [];
+      if (settings.companionMode === 'wander') {
+        wanderParticipants.push({ eng: engine, cfg: settings });
+      }
+      for (const item of activeExtras) {
+        if (item.cfg.companionMode === 'wander') {
+          wanderParticipants.push({ eng: item.slot.engine, cfg: item.extraSettings });
+        }
+      }
+      for (let i = 0; i < wanderParticipants.length; i++) {
+        for (let j = i + 1; j < wanderParticipants.length; j++) {
+          const a = wanderParticipants[i];
+          const b = wanderParticipants[j];
+          if (a.eng.interactWithPeer(b.eng.petX, b.eng.petY, a.cfg, now)) {
+            b.eng.interactWithPeer(a.eng.petX, a.eng.petY, b.cfg, now);
+          }
+        }
+      }
+    } else {
+      for (const slot of extraPool) {
+        slot.canvas.hidden = true;
+      }
+    }
+
+    // Throttle render to 4 FPS during deep sleep (when no extra pets are active and awake)
+    const anyExtraActive = activeExtras.some((item) => !item.slot.engine.shouldThrottle4Fps());
+    const minInterval = engine.shouldThrottle4Fps() && !anyExtraActive ? 240 : 0;
     if (now - lastOverlayRenderTs >= minInterval) {
       lastOverlayRenderTs = now;
       const fxCtx = prepareHiDpiCanvas(fxCanvas, engine.boxW, engine.boxH);
@@ -777,7 +1048,19 @@ async function initOverlayMode(): Promise<void> {
       petCanvas.style.top = `${engine.petY}px`;
       petCanvas.style.opacity = String(engine.getEffectiveOpacity(settings.opacity));
       const petCtx = prepareHiDpiCanvas(petCanvas, settings.petSize);
-      engine.renderPet(petCtx, settings, false);
+      engine.renderPet(petCtx, settings, false, settings.activePetId);
+
+      for (const item of activeExtras) {
+        const { slot, cfg, extraSettings } = item;
+        slot.engine.renderFx(fxCtx, extraSettings, () => false, true);
+        slot.canvas.style.width = `${cfg.petSize}px`;
+        slot.canvas.style.height = `${cfg.petSize}px`;
+        slot.canvas.style.left = `${slot.engine.petX}px`;
+        slot.canvas.style.top = `${slot.engine.petY}px`;
+        slot.canvas.style.opacity = String(slot.engine.getEffectiveOpacity(settings.opacity));
+        const extraCtx = prepareHiDpiCanvas(slot.canvas, cfg.petSize);
+        slot.engine.renderPet(extraCtx, extraSettings, false, cfg.petPackId);
+      }
     }
 
     requestAnimationFrame(tickOverlay);
@@ -795,7 +1078,20 @@ async function initSettingsWindow(): Promise<void> {
   setCustomSprites(settings.customSprites);
   preloadSprites();
 
+  let availablePacks: PetPackMeta[] = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+  if (!availablePacks.some((p) => p.id === settings.activePetId)) {
+    settings.activePetId = BUILTIN_PET_ID;
+  }
+  let activePackAssets: PetPackAssets = await loadPetPackAssets(settings.activePetId, settings);
+  for (const ep of settings.extraPets) {
+    if (ep.petPackId !== settings.activePetId) {
+      void loadPetPackAssets(ep.petPackId, settings);
+    }
+  }
+
   let activeTab: ActiveTab = 'settings';
+  let lastPetRenderMode: 'illustrated' | 'smooth3d' =
+    settings.cursorMode === 'smooth3d' ? 'smooth3d' : 'illustrated';
   let tricksAction: ActionId = 'run';
   let tricksDir: SpriteDirection = 'se';
   let tricksPlaying = true;
@@ -813,7 +1109,10 @@ async function initSettingsWindow(): Promise<void> {
   const viewTricks = document.getElementById('view-tricks') as HTMLElement;
   const panelCustom = document.getElementById('panel-custom') as HTMLElement;
 
-  // Section 1: Cursor Style
+  // Section 1: Cursor Style & Quick Presets
+  const btnPresetFocus = document.getElementById('btn-preset-focus') as HTMLButtonElement;
+  const btnPresetPlayful = document.getElementById('btn-preset-playful') as HTMLButtonElement;
+  const btnPresetSquad = document.getElementById('btn-preset-squad') as HTMLButtonElement;
   const txtSecCursor = document.getElementById('txt-sec-cursor') as HTMLHeadingElement;
   const modeNormalBtn = document.getElementById('btn-mode-normal') as HTMLButtonElement;
   const modeSmooth3dBtn = document.getElementById('btn-mode-smooth3d') as HTMLButtonElement;
@@ -899,6 +1198,11 @@ async function initSettingsWindow(): Promise<void> {
   const rngReminderMin = document.getElementById('rng-reminder-min') as HTMLInputElement;
   const txtSound = document.getElementById('txt-sound') as HTMLSpanElement;
   const chkSound = document.getElementById('chk-sound') as HTMLInputElement;
+  const rowSoundFreq = document.getElementById('row-sound-freq') as HTMLDivElement;
+  const txtSoundFreq = document.getElementById('txt-sound-freq') as HTMLSpanElement;
+  const soundFreqButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-sound-freq]'),
+  );
   const rowVolume = document.getElementById('row-volume') as HTMLDivElement;
   const txtVolume = document.getElementById('txt-volume') as HTMLLabelElement;
   const valVolume = document.getElementById('val-volume') as HTMLSpanElement;
@@ -911,6 +1215,13 @@ async function initSettingsWindow(): Promise<void> {
   const customSoundNamePill = document.getElementById('custom-sound-name') as HTMLSpanElement;
   const btnResetSound = document.getElementById('btn-reset-sound') as HTMLButtonElement;
   const customSoundError = document.getElementById('custom-sound-error') as HTMLParagraphElement;
+
+  // Section 4: Pet Squad
+  const txtSecSquad = document.getElementById('txt-sec-squad') as HTMLHeadingElement;
+  const btnAddExtraPet = document.getElementById('btn-add-extra-pet') as HTMLButtonElement;
+  const squad3dHint = document.getElementById('squad-3d-hint') as HTMLParagraphElement;
+  const squadEmptyHint = document.getElementById('squad-empty-hint') as HTMLParagraphElement;
+  const squadList = document.getElementById('squad-list') as HTMLDivElement;
 
   // Preview Box
   const txtPreviewTitle = document.getElementById('txt-preview-title') as HTMLHeadingElement;
@@ -955,6 +1266,17 @@ async function initSettingsWindow(): Promise<void> {
   const btnResetAllCustom = document.getElementById('btn-reset-all-custom') as HTMLButtonElement;
   const customPackError = document.getElementById('custom-pack-error') as HTMLParagraphElement;
 
+  const txtPackBarLabel = document.getElementById('txt-pack-bar-label') as HTMLLabelElement;
+  const selPetPack = document.getElementById('sel-pet-pack') as HTMLSelectElement;
+  const btnCreatePetPack = document.getElementById('btn-create-pet-pack') as HTMLButtonElement;
+  const btnDeletePetPack = document.getElementById('btn-delete-pet-pack') as HTMLButtonElement;
+  const createPetInline = document.getElementById('create-pet-inline') as HTMLDivElement;
+  const inpNewPetName = document.getElementById('inp-new-pet-name') as HTMLInputElement;
+  const btnConfirmCreatePet = document.getElementById('btn-confirm-create-pet') as HTMLButtonElement;
+  const btnCancelCreatePet = document.getElementById('btn-cancel-create-pet') as HTMLButtonElement;
+  const txtPromptDescLabel = document.getElementById('txt-prompt-desc-label') as HTMLLabelElement;
+  const inpPetPromptDesc = document.getElementById('inp-pet-prompt-desc') as HTMLInputElement;
+
   const studioGroupButtons = Array.from(
     document.querySelectorAll<HTMLButtonElement>('[data-studio-group]'),
   );
@@ -968,10 +1290,16 @@ async function initSettingsWindow(): Promise<void> {
   const studioActionGroupTag = document.getElementById('studio-action-group-tag') as HTMLSpanElement;
   const studioStatusBadge = document.getElementById('studio-status-badge') as HTMLSpanElement;
   const studioActionRecipe = document.getElementById('studio-action-recipe') as HTMLParagraphElement;
+  const customSheetFileInput = document.getElementById('custom-sheet-file-input') as HTMLInputElement;
+  const btnCopyActionPrompt = document.getElementById('btn-copy-action-prompt') as HTMLButtonElement;
+  const btnSliceActionSheet = document.getElementById('btn-slice-action-sheet') as HTMLButtonElement;
+  const studioSliceFeedback = document.getElementById('studio-slice-feedback') as HTMLSpanElement;
   const customPoseFileInput = document.getElementById('custom-pose-file-input') as HTMLInputElement;
   const customFrameSlots = document.getElementById('custom-frame-slots') as HTMLDivElement;
   const customActionSound = document.getElementById('custom-action-sound') as HTMLDivElement;
   const customActionAudioInput = document.getElementById('custom-action-audio-input') as HTMLInputElement;
+  const txtActionSoundEnabled = document.getElementById('txt-action-sound-enabled') as HTMLSpanElement;
+  const chkActionSoundEnabled = document.getElementById('chk-action-sound-enabled') as HTMLInputElement;
   const customSoundSlotLabel = document.getElementById('custom-sound-slot-label') as HTMLSpanElement;
   const customSoundSlotPill = document.getElementById('custom-sound-slot-pill') as HTMLSpanElement;
   const btnActionAudioChoose = document.getElementById('btn-action-audio-choose') as HTMLButtonElement;
@@ -985,6 +1313,10 @@ async function initSettingsWindow(): Promise<void> {
   let studioSelectedAction: StudioActionId = 'run';
   let pendingPoseUploadKey: string | null = null;
   let pendingAudioUploadType: 'bark' | 'yip' | 'yawn' | null = null;
+  let lastStudioFilterKey = '';
+  let lastStudioListFingerprint = '';
+  let lastSquadFingerprint = '';
+  let copyFeedbackTimer: number | null = null;
 
   function getFilteredStudioActions(): StudioActionDef[] {
     const t = UI_STRINGS[settings.lang];
@@ -999,7 +1331,7 @@ async function initSettingsWindow(): Promise<void> {
   }
 
   function getStudioActionStatus(def: StudioActionDef): 'custom' | 'ready' | 'fallback' {
-    if (def.frames.some((f) => Boolean(settings.customSprites[f.key]))) {
+    if (def.frames.some((f) => Boolean(activePackAssets.sprites[f.key]))) {
       return 'custom';
     }
     return def.hasNativeFrames ? 'ready' : 'fallback';
@@ -1009,18 +1341,25 @@ async function initSettingsWindow(): Promise<void> {
     if (!audioType) return;
     unlockAudio();
     if (audioType === 'bark') {
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
+      playPuppyBark(settings.soundVolume, activePackAssets.barkDataUrl, true);
     } else if (audioType === 'yip') {
-      playYip(settings.soundVolume, settings.customYipDataUrl, true);
+      playYip(settings.soundVolume, activePackAssets.yipDataUrl, true);
     } else if (audioType === 'yawn') {
-      playYawn(settings.soundVolume, settings.customYawnDataUrl, true);
+      playYawn(settings.soundVolume, activePackAssets.yawnDataUrl, true);
     } else if (audioType === 'pant') {
       playPant(settings.soundVolume, true);
     }
   }
 
+  function emitPetPackUpdated(petId: string): void {
+    if (isTauri()) {
+      void emit('pet-pack-updated', { petId }).catch(() => {});
+    }
+  }
+
   const engine = new PomEngine(previewArena.clientWidth || 380, previewArena.clientHeight || 380, true);
   engine.setIdleAudioEnabled(false);
+  engine.petPackId = settings.activePetId;
   let lastPreviewRenderTs = 0;
 
   let mockX = 56;
@@ -1140,6 +1479,28 @@ async function initSettingsWindow(): Promise<void> {
       b.classList.toggle('is-active', (b.dataset.lang as Lang) === settings.lang);
     });
 
+    // Quick Presets Bar
+    btnPresetFocus.textContent = t.presetFocus;
+    btnPresetPlayful.textContent = t.presetPlayful;
+    btnPresetSquad.textContent = t.presetSquad;
+
+    const isFocusPreset =
+      settings.companionMode === 'wander' &&
+      settings.wanderTool === 'normal' &&
+      settings.wanderCursorReaction === 'fade' &&
+      settings.soundFrequency === 'low' &&
+      settings.reminderEnabled;
+    const isPlayfulPreset =
+      settings.companionMode === 'cursor' &&
+      settings.pointerMode === 'bone' &&
+      settings.idleBehavior === 'playful' &&
+      settings.soundFrequency === 'normal' &&
+      settings.extraPets.length === 0;
+    const isSquadPreset = settings.extraPets.length >= 1 && settings.cursorMode === 'illustrated';
+    btnPresetFocus.classList.toggle('is-active', isFocusPreset && !isSquadPreset);
+    btnPresetPlayful.classList.toggle('is-active', isPlayfulPreset);
+    btnPresetSquad.classList.toggle('is-active', isSquadPreset);
+
     // Cursor Style Card
     txtSecCursor.textContent = t.secCursorStyle;
     modeNormalBtn.textContent = t.modeNormal;
@@ -1256,6 +1617,18 @@ async function initSettingsWindow(): Promise<void> {
     txtSound.textContent = t.labelSoundEnabled;
     chkSound.checked = settings.soundEnabled;
 
+    rowSoundFreq.hidden = !settings.soundEnabled;
+    txtSoundFreq.textContent = t.soundFreqLabel;
+    soundFreqButtons.forEach((b) => {
+      const freq = b.dataset.soundFreq as SoundFrequency | undefined;
+      if (!freq) return;
+      if (freq === 'off') b.textContent = t.soundFreqOff;
+      else if (freq === 'low') b.textContent = t.soundFreqLow;
+      else if (freq === 'normal') b.textContent = t.soundFreqNormal;
+      else b.textContent = t.soundFreqHigh;
+      b.classList.toggle('is-active', freq === settings.soundFrequency);
+    });
+
     rowVolume.hidden = !settings.soundEnabled;
     rowCustomSound.hidden = !settings.soundEnabled;
     txtVolume.textContent = t.labelSoundVolume;
@@ -1275,6 +1648,132 @@ async function initSettingsWindow(): Promise<void> {
     btnResetSound.title = t.btnResetCustomSoundTitle;
     btnResetSound.setAttribute('aria-label', t.btnResetCustomSoundTitle);
     customSoundError.textContent = t.customSoundError;
+
+    // Pet Squad Card
+    txtSecSquad.textContent = t.secSquad;
+    btnAddExtraPet.textContent = t.btnAddExtraPet;
+    btnAddExtraPet.disabled =
+      settings.cursorMode === 'smooth3d' || settings.extraPets.length >= MAX_EXTRA_PETS;
+    squad3dHint.textContent = t.squad3dHint;
+    squad3dHint.hidden = settings.cursorMode !== 'smooth3d';
+    squadEmptyHint.textContent = t.squadEmptyHint;
+    squadEmptyHint.hidden = settings.extraPets.length > 0 || settings.cursorMode === 'smooth3d';
+
+    const squadFingerprint = [
+      settings.lang,
+      settings.cursorMode,
+      availablePacks.map((p) => `${p.id}:${p.name}`).join(','),
+      settings.extraPets
+        .map((ep) => `${ep.id}:${ep.name}:${ep.petPackId}:${ep.companionMode}:${ep.petSize}`)
+        .join('|'),
+    ].join('::');
+
+    if (squadFingerprint !== lastSquadFingerprint) {
+      lastSquadFingerprint = squadFingerprint;
+      squadList.innerHTML = '';
+      settings.extraPets.forEach((ep, idx) => {
+        const row = document.createElement('div');
+        row.className = 'squad-row';
+
+        const top = document.createElement('div');
+        top.className = 'squad-row-top';
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 32;
+        nameInput.className = 'squad-name-input';
+        nameInput.value = ep.name;
+        nameInput.setAttribute('aria-label', ep.name);
+        nameInput.addEventListener('change', () => {
+          const cleanName = nameInput.value.trim().slice(0, 32) || `Pup #${idx + 2}`;
+          ep.name = cleanName;
+          persistAndSync();
+        });
+
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = `mini-btn${ep.companionMode === 'wander' ? ' is-active' : ''}`;
+        modeBtn.textContent =
+          ep.companionMode === 'wander' ? t.squadModeWander : t.squadModeCursor;
+        modeBtn.addEventListener('click', () => {
+          ep.companionMode = ep.companionMode === 'wander' ? 'cursor' : 'wander';
+          persistAndSync();
+        });
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'mini-btn mini-btn-icon mini-btn-danger';
+        removeBtn.textContent = '✕';
+        removeBtn.setAttribute('aria-label', t.btnDeletePet);
+        removeBtn.addEventListener('click', () => {
+          settings.extraPets = settings.extraPets.filter((item) => item.id !== ep.id);
+          persistAndSync();
+        });
+
+        top.appendChild(nameInput);
+        top.appendChild(modeBtn);
+        top.appendChild(removeBtn);
+
+        const controls = document.createElement('div');
+        controls.className = 'squad-row-controls';
+
+        const packSelect = document.createElement('select');
+        packSelect.className = 'select-input squad-pack-select';
+        packSelect.setAttribute('aria-label', t.squadPackLabel);
+        for (const p of availablePacks) {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.textContent = p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name;
+          packSelect.appendChild(opt);
+        }
+        packSelect.value = availablePacks.some((p) => p.id === ep.petPackId)
+          ? ep.petPackId
+          : BUILTIN_PET_ID;
+        packSelect.addEventListener('change', () => {
+          ep.petPackId = packSelect.value;
+          void loadPetPackAssets(ep.petPackId, settings).then(() => {
+            emitPetPackUpdated(ep.petPackId);
+          });
+          persistAndSync();
+        });
+
+        const sizeWrap = document.createElement('div');
+        sizeWrap.className = 'squad-size-wrap';
+
+        const sizeLabel = document.createElement('span');
+        sizeLabel.className = 'val-pill tabular-nums';
+        sizeLabel.textContent = `${t.squadSizeLabel}: ${ep.petSize}px`;
+
+        const sizeRange = document.createElement('input');
+        sizeRange.type = 'range';
+        sizeRange.className = 'range-input squad-size-slider';
+        sizeRange.min = '32';
+        sizeRange.max = '240';
+        sizeRange.step = '4';
+        sizeRange.value = String(ep.petSize);
+        sizeRange.addEventListener('input', () => {
+          const nextSize = Math.min(240, Math.max(32, Number(sizeRange.value) || 64));
+          ep.petSize = nextSize;
+          sizeLabel.textContent = `${t.squadSizeLabel}: ${nextSize}px`;
+          void saveSettings(settings);
+          if (isTauri()) {
+            void emit('pom-extra-sync', { extraPets: settings.extraPets }).catch(() => {});
+          }
+        });
+        sizeRange.addEventListener('change', () => {
+          persistAndSync();
+        });
+
+        sizeWrap.appendChild(sizeLabel);
+        sizeWrap.appendChild(sizeRange);
+        controls.appendChild(packSelect);
+        controls.appendChild(sizeWrap);
+
+        row.appendChild(top);
+        row.appendChild(controls);
+        squadList.appendChild(row);
+      });
+    }
 
     // Preview Arena
     txtPreviewTitle.textContent = t.previewTitle;
@@ -1304,14 +1803,16 @@ async function initSettingsWindow(): Promise<void> {
     previewPet.style.height = `${previewCfg.petSize}px`;
     syncMockWindowPlatform(false);
 
-    // Tricks Tab
+    // Tricks Tab (Fix Bug A: honor lastPetRenderMode when cursorMode is 'normal')
+    const effectiveTricksMode =
+      settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
     txtTricksTitle.textContent = t.tricksTitle;
     txtTricksHint.textContent = t.tricksHint;
     btnTricksPlay.textContent = tricksPlaying ? t.btnPause : t.btnPlay;
     btnTricksPlay.classList.toggle('is-active', tricksPlaying);
     btnTricksBones.textContent = t.btnShowBones;
     btnTricksBones.classList.toggle('is-active', tricksShowBones);
-    btnTricksBones.hidden = settings.cursorMode === 'illustrated';
+    btnTricksBones.hidden = effectiveTricksMode === 'illustrated';
 
     snapButtons.forEach((b) => {
       b.classList.toggle('is-active', (b.dataset.dir as SpriteDirection) === tricksDir);
@@ -1332,6 +1833,34 @@ async function initSettingsWindow(): Promise<void> {
     btnImportPack.textContent = t.btnImportPack;
     btnExportPack.textContent = t.btnExportPack;
     btnResetAllCustom.textContent = t.btnResetAllCustom;
+    txtPackBarLabel.textContent = t.packBarLabel;
+    btnCreatePetPack.textContent = t.btnCreatePet;
+    btnDeletePetPack.textContent = t.btnDeletePet;
+    btnDeletePetPack.hidden = settings.activePetId === BUILTIN_PET_ID;
+    inpNewPetName.placeholder = t.newPetPlaceholder;
+    btnConfirmCreatePet.textContent = t.btnConfirmCreate;
+    btnCancelCreatePet.textContent = t.btnCancel;
+    txtPromptDescLabel.textContent = t.promptDescLabel;
+    if (!inpPetPromptDesc.value.trim()) {
+      inpPetPromptDesc.value = t.promptDescDefault;
+    }
+
+    // Sync Pet Pack selector options without losing selected value
+    const packOptionsKey = availablePacks
+      .map((p) => `${p.id}:${p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name}`)
+      .join('|');
+    if (selPetPack.dataset.optionsKey !== packOptionsKey) {
+      selPetPack.dataset.optionsKey = packOptionsKey;
+      selPetPack.innerHTML = '';
+      for (const p of availablePacks) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name;
+        selPetPack.appendChild(opt);
+      }
+    }
+    selPetPack.value = settings.activePetId;
+
     customSearchInput.placeholder = t.studioSearchPlaceholder;
     studioGroupButtons.forEach((b) => {
       const grp = b.dataset.studioGroup as StudioGroup | undefined;
@@ -1340,6 +1869,12 @@ async function initSettingsWindow(): Promise<void> {
         b.classList.toggle('is-active', grp === studioGroup);
       }
     });
+
+    const filterKey = `${studioGroup}|${studioSearchQuery}`;
+    if (filterKey !== lastStudioFilterKey) {
+      lastStudioFilterKey = filterKey;
+      customActionList.scrollTop = 0;
+    }
 
     const filteredActions = getFilteredStudioActions();
     if (
@@ -1377,13 +1912,17 @@ async function initSettingsWindow(): Promise<void> {
           ? t.studioStatusReady
           : t.studioStatusFallback;
 
+    if (!copyFeedbackTimer) {
+      btnCopyActionPrompt.textContent = t.btnCopyPrompt;
+    }
+    btnSliceActionSheet.textContent = `${t.btnSliceSheet} (1×${activeDef.frames.length})`;
     btnCustomStageSound.hidden = !activeDef.audioType;
     btnCustomStageSound.textContent = t.btnTestSound;
 
     // Frame Slots Row
     customFrameSlots.innerHTML = '';
     activeDef.frames.forEach((frame, idx) => {
-      const isCustom = Boolean(settings.customSprites[frame.key]);
+      const isCustom = Boolean(activePackAssets.sprites[frame.key]);
       const frameLabel = actionCopy.frameLabels[idx] ?? t.customPoseLabels[frame.key] ?? frame.key;
 
       const slot = document.createElement('div');
@@ -1396,7 +1935,7 @@ async function initSettingsWindow(): Promise<void> {
       thumb.width = 52;
       thumb.height = 52;
       thumb.alt = frameLabel;
-      thumb.src = getSpritePreviewUrl(frame.key);
+      thumb.src = getSpritePreviewUrl(frame.key, settings.activePetId);
       thumbWrap.appendChild(thumb);
 
       const meta = document.createElement('div');
@@ -1415,6 +1954,7 @@ async function initSettingsWindow(): Promise<void> {
       chooseBtn.textContent = t.btnChooseImage;
       chooseBtn.addEventListener('click', () => {
         customPackError.hidden = true;
+        studioSliceFeedback.hidden = true;
         pendingPoseUploadKey = frame.key;
         customPoseFileInput.click();
       });
@@ -1427,11 +1967,20 @@ async function initSettingsWindow(): Promise<void> {
       resetBtn.title = t.btnResetPoseTitle;
       resetBtn.setAttribute('aria-label', t.btnResetPoseTitle);
       resetBtn.addEventListener('click', () => {
-        if (!(frame.key in settings.customSprites)) return;
-        const nextSprites = { ...settings.customSprites };
+        if (!(frame.key in activePackAssets.sprites)) return;
+        const nextSprites = { ...activePackAssets.sprites };
         delete nextSprites[frame.key];
-        settings.customSprites = nextSprites;
-        setCustomSprites(settings.customSprites);
+        activePackAssets = { ...activePackAssets, sprites: nextSprites };
+        setPetPackSprites(settings.activePetId, nextSprites);
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          const nextSettingsSprites = { ...settings.customSprites };
+          delete nextSettingsSprites[frame.key];
+          settings.customSprites = nextSettingsSprites;
+          setCustomSprites(settings.customSprites);
+        }
+        void deletePetSpriteFile(settings.activePetId, frame.key).then(() => {
+          emitPetPackUpdated(settings.activePetId);
+        });
         persistAndSync();
       });
 
@@ -1444,9 +1993,13 @@ async function initSettingsWindow(): Promise<void> {
       customFrameSlots.appendChild(slot);
     });
 
-    // Linked Sound Slot
+    // Linked Sound Slot + Per-Action Audio Toggle
     if (activeDef.audioType) {
       customActionSound.hidden = false;
+      txtActionSoundEnabled.textContent = t.actionSoundToggleLabel;
+      const soundKey = activeDef.actionSoundKey ?? activeDef.id;
+      chkActionSoundEnabled.checked = isActionSoundEnabled(settings, soundKey);
+
       btnActionAudioTest.textContent = t.btnTestSound;
       btnActionAudioChoose.textContent = t.btnChooseFile;
       btnActionAudioReset.textContent = t.customSoundDefault;
@@ -1463,17 +2016,17 @@ async function initSettingsWindow(): Promise<void> {
         let pillText = t.customSoundDefault;
         if (activeDef.audioType === 'bark') {
           customSoundSlotLabel.textContent = t.customBarkLabel;
-          hasAudio = Boolean(settings.customSoundDataUrl);
+          hasAudio = Boolean(activePackAssets.barkDataUrl);
           pillText = hasAudio
-            ? settings.customSoundName || t.customAudioConfigured
+            ? activePackAssets.barkName || t.customAudioConfigured
             : t.customSoundDefault;
         } else if (activeDef.audioType === 'yip') {
           customSoundSlotLabel.textContent = t.customYipLabel;
-          hasAudio = Boolean(settings.customYipDataUrl);
+          hasAudio = Boolean(activePackAssets.yipDataUrl);
           pillText = hasAudio ? t.customAudioConfigured : t.customSoundDefault;
         } else {
           customSoundSlotLabel.textContent = t.customYawnLabel;
-          hasAudio = Boolean(settings.customYawnDataUrl);
+          hasAudio = Boolean(activePackAssets.yawnDataUrl);
           pillText = hasAudio ? t.customAudioConfigured : t.customSoundDefault;
         }
         customSoundSlotPill.textContent = pillText;
@@ -1485,57 +2038,70 @@ async function initSettingsWindow(): Promise<void> {
       customActionAudioError.hidden = true;
     }
 
-    // Filtered Compact Action List
-    customActionList.innerHTML = '';
-    if (filteredActions.length === 0) {
-      const emptyEl = document.createElement('div');
-      emptyEl.className = 'action-list-empty';
-      emptyEl.textContent = t.studioEmptyList;
-      customActionList.appendChild(emptyEl);
-    } else {
-      for (const def of filteredActions) {
-        const copy = t.studioActions[def.id];
-        const status = getStudioActionStatus(def);
-        const rowBtn = document.createElement('button');
-        rowBtn.type = 'button';
-        rowBtn.role = 'option';
-        rowBtn.className = `action-list-row${def.id === studioSelectedAction ? ' is-selected' : ''}`;
-        rowBtn.setAttribute('aria-selected', String(def.id === studioSelectedAction));
+    // Filtered Compact Action List (Fix Bug B: fingerprint guard prevents list DOM thrashing)
+    const customKeysHash = Object.keys(activePackAssets.sprites).sort().join(',');
+    const listFingerprint = [
+      filterKey,
+      studioSelectedAction,
+      settings.lang,
+      settings.activePetId,
+      customKeysHash,
+    ].join('::');
 
-        const thumb = document.createElement('img');
-        thumb.className = 'action-row-thumb';
-        thumb.width = 30;
-        thumb.height = 30;
-        thumb.alt = copy.title;
-        thumb.src = getSpritePreviewUrl(def.frames[0].key);
+    if (listFingerprint !== lastStudioListFingerprint) {
+      lastStudioListFingerprint = listFingerprint;
+      customActionList.innerHTML = '';
+      if (filteredActions.length === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'action-list-empty';
+        emptyEl.textContent = t.studioEmptyList;
+        customActionList.appendChild(emptyEl);
+      } else {
+        for (const def of filteredActions) {
+          const copy = t.studioActions[def.id];
+          const status = getStudioActionStatus(def);
+          const rowBtn = document.createElement('button');
+          rowBtn.type = 'button';
+          rowBtn.role = 'option';
+          rowBtn.className = `action-list-row${def.id === studioSelectedAction ? ' is-selected' : ''}`;
+          rowBtn.setAttribute('aria-selected', String(def.id === studioSelectedAction));
 
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'action-row-name';
-        nameSpan.textContent = copy.title;
+          const thumb = document.createElement('img');
+          thumb.className = 'action-row-thumb';
+          thumb.width = 30;
+          thumb.height = 30;
+          thumb.alt = copy.title;
+          thumb.src = getSpritePreviewUrl(def.frames[0].key, settings.activePetId);
 
-        const framesSpan = document.createElement('span');
-        framesSpan.className = 'action-row-frames tabular-nums';
-        framesSpan.textContent = t.studioFrameCount(def.frames.length);
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'action-row-name';
+          nameSpan.textContent = copy.title;
 
-        const statusSpan = document.createElement('span');
-        statusSpan.className = `action-row-status is-${status}`;
-        statusSpan.textContent =
-          status === 'custom'
-            ? t.studioStatusCustom
-            : status === 'ready'
-              ? t.studioStatusReady
-              : t.studioStatusFallback;
+          const framesSpan = document.createElement('span');
+          framesSpan.className = 'action-row-frames tabular-nums';
+          framesSpan.textContent = t.studioFrameCount(def.frames.length);
 
-        rowBtn.appendChild(thumb);
-        rowBtn.appendChild(nameSpan);
-        rowBtn.appendChild(framesSpan);
-        rowBtn.appendChild(statusSpan);
-        rowBtn.addEventListener('click', () => {
-          customActionAudioError.hidden = true;
-          studioSelectedAction = def.id;
-          syncUi();
-        });
-        customActionList.appendChild(rowBtn);
+          const statusSpan = document.createElement('span');
+          statusSpan.className = `action-row-status is-${status}`;
+          statusSpan.textContent =
+            status === 'custom'
+              ? t.studioStatusCustom
+              : status === 'ready'
+                ? t.studioStatusReady
+                : t.studioStatusFallback;
+
+          rowBtn.appendChild(thumb);
+          rowBtn.appendChild(nameSpan);
+          rowBtn.appendChild(framesSpan);
+          rowBtn.appendChild(statusSpan);
+          rowBtn.addEventListener('click', () => {
+            customActionAudioError.hidden = true;
+            studioSliceFeedback.hidden = true;
+            studioSelectedAction = def.id;
+            syncUi();
+          });
+          customActionList.appendChild(rowBtn);
+        }
       }
     }
 
@@ -1550,20 +2116,81 @@ async function initSettingsWindow(): Promise<void> {
   }
 
   function persistAndSync(): void {
+    engine.petPackId = settings.activePetId;
     syncUi();
     void saveSettings(settings);
+    if (isTauri()) {
+      void emit('pom-extra-sync', {
+        activePetId: settings.activePetId,
+        soundFrequency: settings.soundFrequency,
+        actionSoundsEnabled: settings.actionSoundsEnabled,
+        extraPets: settings.extraPets,
+      }).catch(() => {});
+    }
   }
 
   if (isTauri()) {
     void listen<Partial<PomSettings>>('settings-updated', ({ payload }) => {
       if (payload && typeof payload === 'object') {
         settings = clampSettings({ ...settings, ...payload });
+        if (settings.cursorMode === 'illustrated' || settings.cursorMode === 'smooth3d') {
+          lastPetRenderMode = settings.cursorMode;
+        }
+        engine.petPackId = settings.activePetId;
         setCustomSound(settings.customSoundDataUrl);
         setCustomSprites(settings.customSprites);
+        void loadPetPackAssets(settings.activePetId, settings).then((assets) => {
+          activePackAssets = assets;
+          syncUi();
+        });
         syncUi();
       }
     });
   }
+
+  // Quick Presets Bar Events
+  btnPresetFocus.addEventListener('click', () => {
+    settings.cursorMode =
+      settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
+    settings.companionMode = 'wander';
+    settings.wanderTool = 'normal';
+    settings.wanderCursorReaction = 'fade';
+    settings.soundFrequency = 'low';
+    settings.reminderEnabled = true;
+    settings.reminderIntervalMin = 45;
+    settings.idleBehavior = 'calm';
+    persistAndSync();
+  });
+
+  btnPresetPlayful.addEventListener('click', () => {
+    settings.cursorMode =
+      settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
+    settings.companionMode = 'cursor';
+    settings.pointerMode = 'bone';
+    settings.idleBehavior = 'playful';
+    settings.soundFrequency = 'normal';
+    settings.extraPets = [];
+    persistAndSync();
+  });
+
+  btnPresetSquad.addEventListener('click', () => {
+    settings.cursorMode = 'illustrated';
+    lastPetRenderMode = 'illustrated';
+    settings.companionMode = 'cursor';
+    if (settings.extraPets.length === 0) {
+      settings.extraPets = [
+        {
+          id: 'extra-1',
+          name: settings.lang === 'vi' ? 'Bé Mochi' : 'Mochi',
+          petPackId: settings.activePetId,
+          companionMode: 'wander',
+          petSize: Math.max(48, Math.min(120, Math.round(settings.petSize * 0.88))),
+          idleBehavior: 'playful',
+        },
+      ];
+    }
+    persistAndSync();
+  });
 
   // Tab & Language Events
   tabBtnSettings.addEventListener('click', () => {
@@ -1593,6 +2220,9 @@ async function initSettingsWindow(): Promise<void> {
     b.addEventListener('click', () => {
       const cm = b.dataset.cursorMode as CursorMode | undefined;
       if (cm) {
+        if (cm === 'illustrated' || cm === 'smooth3d') {
+          lastPetRenderMode = cm;
+        }
         settings.cursorMode = cm;
         persistAndSync();
       }
@@ -1711,6 +2341,35 @@ async function initSettingsWindow(): Promise<void> {
       unlockAudio();
       playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
     }
+    persistAndSync();
+  });
+  soundFreqButtons.forEach((b) => {
+    b.addEventListener('click', () => {
+      const freq = b.dataset.soundFreq as SoundFrequency | undefined;
+      if (freq) {
+        settings.soundFrequency = freq;
+        persistAndSync();
+      }
+    });
+  });
+  btnAddExtraPet.addEventListener('click', () => {
+    if (settings.cursorMode === 'smooth3d' || settings.extraPets.length >= MAX_EXTRA_PETS) {
+      return;
+    }
+    const existingIds = new Set(settings.extraPets.map((ep) => ep.id));
+    let nextNum = settings.extraPets.length + 1;
+    while (existingIds.has(`extra-${nextNum}`)) nextNum += 1;
+    settings.extraPets = [
+      ...settings.extraPets,
+      {
+        id: `extra-${nextNum}`,
+        name: settings.lang === 'vi' ? `Bé #${nextNum + 1}` : `Pup #${nextNum + 1}`,
+        petPackId: settings.activePetId,
+        companionMode: 'wander',
+        petSize: Math.max(48, Math.min(120, Math.round(settings.petSize * 0.88))),
+        idleBehavior: 'playful',
+      },
+    ];
     persistAndSync();
   });
   let lastVolumePreviewBarkTs = 0;
@@ -2115,12 +2774,167 @@ async function initSettingsWindow(): Promise<void> {
   });
 
   // Custom Pet Action Studio Events
+  selPetPack.addEventListener('change', () => {
+    const nextPackId = selPetPack.value || BUILTIN_PET_ID;
+    settings.activePetId = nextPackId;
+    studioSliceFeedback.hidden = true;
+    customPackError.hidden = true;
+    void loadPetPackAssets(nextPackId, settings).then((assets) => {
+      activePackAssets = assets;
+      persistAndSync();
+    });
+  });
+
+  btnCreatePetPack.addEventListener('click', () => {
+    createPetInline.hidden = !createPetInline.hidden;
+    if (!createPetInline.hidden) {
+      inpNewPetName.value = '';
+      inpNewPetName.focus();
+    }
+  });
+
+  btnCancelCreatePet.addEventListener('click', () => {
+    createPetInline.hidden = true;
+    inpNewPetName.value = '';
+  });
+
+  async function confirmCreateNewPack(): Promise<void> {
+    const name = inpNewPetName.value.trim();
+    if (!name) return;
+    const created = await createPetPack(name);
+    availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+    settings.activePetId = created.id;
+    createPetInline.hidden = true;
+    inpNewPetName.value = '';
+    activePackAssets = await loadPetPackAssets(created.id, settings);
+    emitPetPackUpdated(created.id);
+    persistAndSync();
+  }
+
+  btnConfirmCreatePet.addEventListener('click', () => {
+    void confirmCreateNewPack();
+  });
+
+  inpNewPetName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void confirmCreateNewPack();
+    } else if (e.key === 'Escape') {
+      createPetInline.hidden = true;
+    }
+  });
+
+  btnDeletePetPack.addEventListener('click', () => {
+    const targetId = settings.activePetId;
+    if (targetId === BUILTIN_PET_ID) return;
+    void deletePetPack(targetId).then(async () => {
+      availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+      settings.activePetId = BUILTIN_PET_ID;
+      settings.extraPets = settings.extraPets.map((ep) =>
+        ep.petPackId === targetId ? { ...ep, petPackId: BUILTIN_PET_ID } : ep,
+      );
+      activePackAssets = await loadPetPackAssets(BUILTIN_PET_ID, settings);
+      emitPetPackUpdated(BUILTIN_PET_ID);
+      persistAndSync();
+    });
+  });
+
+  btnCopyActionPrompt.addEventListener('click', () => {
+    const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction) ?? STUDIO_ACTIONS[0];
+    const prompt = buildActionAiPrompt(def, inpPetPromptDesc.value);
+    void copyTextToClipboard(prompt).then((ok) => {
+      if (!ok) return;
+      btnCopyActionPrompt.textContent = UI_STRINGS[settings.lang].btnCopiedPrompt;
+      btnCopyActionPrompt.classList.add('is-active');
+      if (copyFeedbackTimer !== null) {
+        window.clearTimeout(copyFeedbackTimer);
+      }
+      copyFeedbackTimer = window.setTimeout(() => {
+        copyFeedbackTimer = null;
+        btnCopyActionPrompt.classList.remove('is-active');
+        btnCopyActionPrompt.textContent = UI_STRINGS[settings.lang].btnCopyPrompt;
+      }, 1500);
+    });
+  });
+
+  btnSliceActionSheet.addEventListener('click', () => {
+    customPackError.hidden = true;
+    studioSliceFeedback.hidden = true;
+    customSheetFileInput.click();
+  });
+
+  customSheetFileInput.addEventListener('change', () => {
+    const file = customSheetFileInput.files?.[0];
+    customSheetFileInput.value = '';
+    if (!file) return;
+
+    const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction) ?? STUDIO_ACTIONS[0];
+    const cols = def.frames.length;
+    const rows = 1;
+
+    void sliceAndCleanSpriteSheet(file, cols, rows, {
+      centered: def.id === 'roll',
+    })
+      .then(async (slicedUrls) => {
+        const nextSprites = { ...activePackAssets.sprites };
+        const nextSettingsSprites =
+          settings.activePetId === BUILTIN_PET_ID ? { ...settings.customSprites } : null;
+
+        for (let i = 0; i < def.frames.length && i < slicedUrls.length; i++) {
+          const key = def.frames[i].key;
+          const url = slicedUrls[i];
+          nextSprites[key] = url;
+          const { storedInBackend } = await savePetSpriteFile(settings.activePetId, key, url);
+          if (nextSettingsSprites) {
+            if (storedInBackend) {
+              delete nextSettingsSprites[key];
+            } else {
+              nextSettingsSprites[key] = url;
+            }
+          }
+        }
+
+        activePackAssets = { ...activePackAssets, sprites: nextSprites };
+        setPetPackSprites(settings.activePetId, nextSprites);
+        if (nextSettingsSprites) {
+          settings.customSprites = clampSettings({
+            ...settings,
+            customSprites: nextSettingsSprites,
+          }).customSprites;
+        }
+        studioSliceFeedback.textContent = UI_STRINGS[settings.lang].sliceSuccessMsg(
+          Math.min(def.frames.length, slicedUrls.length),
+        );
+        studioSliceFeedback.classList.remove('is-error');
+        studioSliceFeedback.hidden = false;
+        emitPetPackUpdated(settings.activePetId);
+        persistAndSync();
+      })
+      .catch(() => {
+        studioSliceFeedback.textContent = UI_STRINGS[settings.lang].sliceErrorMsg;
+        studioSliceFeedback.classList.add('is-error');
+        studioSliceFeedback.hidden = false;
+      });
+  });
+
+  chkActionSoundEnabled.addEventListener('change', () => {
+    const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction);
+    if (!def) return;
+    const soundKey = def.actionSoundKey ?? def.id;
+    settings.actionSoundsEnabled = {
+      ...settings.actionSoundsEnabled,
+      [soundKey]: chkActionSoundEnabled.checked,
+    };
+    persistAndSync();
+  });
+
   studioGroupButtons.forEach((b) => {
     b.addEventListener('click', () => {
       const grp = b.dataset.studioGroup as StudioGroup | undefined;
       if (grp) {
         studioGroup = grp;
         customActionAudioError.hidden = true;
+        studioSliceFeedback.hidden = true;
         syncUi();
       }
     });
@@ -2129,6 +2943,7 @@ async function initSettingsWindow(): Promise<void> {
   customSearchInput.addEventListener('input', () => {
     studioSearchQuery = customSearchInput.value;
     customActionAudioError.hidden = true;
+    studioSliceFeedback.hidden = true;
     syncUi();
   });
 
@@ -2140,6 +2955,7 @@ async function initSettingsWindow(): Promise<void> {
     const nextIdx = (base + delta + list.length) % list.length;
     studioSelectedAction = list[nextIdx].id;
     customActionAudioError.hidden = true;
+    studioSliceFeedback.hidden = true;
     syncUi();
   }
 
@@ -2175,18 +2991,36 @@ async function initSettingsWindow(): Promise<void> {
       file,
       (dataUrl) => {
         customActionAudioError.hidden = true;
-        if (targetType === 'bark') {
-          settings.customSoundDataUrl = dataUrl;
-          settings.customSoundName =
-            file.name.trim().slice(0, MAX_CUSTOM_SOUND_NAME_LEN) || null;
-          setCustomSound(settings.customSoundDataUrl);
-        } else if (targetType === 'yip') {
-          settings.customYipDataUrl = dataUrl;
-        } else {
-          settings.customYawnDataUrl = dataUrl;
-        }
-        persistAndSync();
-        playStudioActionAudio(targetType);
+        const cleanName = file.name.trim().slice(0, MAX_CUSTOM_SOUND_NAME_LEN) || null;
+        void savePetSoundFile(settings.activePetId, targetType, dataUrl, cleanName).then(
+          ({ storedInBackend }) => {
+            if (targetType === 'bark') {
+              activePackAssets = {
+                ...activePackAssets,
+                barkDataUrl: dataUrl,
+                barkName: cleanName,
+              };
+              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+                settings.customSoundDataUrl = dataUrl;
+                settings.customSoundName = cleanName;
+              }
+            } else if (targetType === 'yip') {
+              activePackAssets = { ...activePackAssets, yipDataUrl: dataUrl };
+              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+                settings.customYipDataUrl = dataUrl;
+              }
+            } else {
+              activePackAssets = { ...activePackAssets, yawnDataUrl: dataUrl };
+              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+                settings.customYawnDataUrl = dataUrl;
+              }
+            }
+            applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
+            emitPetPackUpdated(settings.activePetId);
+            persistAndSync();
+            playStudioActionAudio(targetType);
+          },
+        );
       },
       () => {
         customActionAudioError.textContent = UI_STRINGS[settings.lang].customSoundError;
@@ -2198,17 +3032,30 @@ async function initSettingsWindow(): Promise<void> {
   btnActionAudioReset.addEventListener('click', () => {
     const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction);
     if (!def?.audioType || def.audioType === 'pant') return;
+    const targetType = def.audioType;
     customActionAudioError.hidden = true;
-    if (def.audioType === 'bark') {
-      settings.customSoundDataUrl = null;
-      settings.customSoundName = null;
-      setCustomSound(null);
-    } else if (def.audioType === 'yip') {
-      settings.customYipDataUrl = null;
-    } else {
-      settings.customYawnDataUrl = null;
-    }
-    persistAndSync();
+    void savePetSoundFile(settings.activePetId, targetType, null, null).then(() => {
+      if (targetType === 'bark') {
+        activePackAssets = { ...activePackAssets, barkDataUrl: null, barkName: null };
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          settings.customSoundDataUrl = null;
+          settings.customSoundName = null;
+        }
+      } else if (targetType === 'yip') {
+        activePackAssets = { ...activePackAssets, yipDataUrl: null };
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          settings.customYipDataUrl = null;
+        }
+      } else {
+        activePackAssets = { ...activePackAssets, yawnDataUrl: null };
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          settings.customYawnDataUrl = null;
+        }
+      }
+      applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
+      emitPetPackUpdated(settings.activePetId);
+      persistAndSync();
+    });
   });
 
   customPoseFileInput.addEventListener('change', () => {
@@ -2219,13 +3066,30 @@ async function initSettingsWindow(): Promise<void> {
     if (!file || !targetKey) return;
 
     void processUploadedSpriteImage(file)
-      .then((dataUrl) => {
+      .then(async (dataUrl) => {
         customPackError.hidden = true;
-        settings.customSprites = clampSettings({
-          ...settings,
-          customSprites: { ...settings.customSprites, [targetKey]: dataUrl },
-        }).customSprites;
-        setCustomSprites(settings.customSprites);
+        studioSliceFeedback.hidden = true;
+        const nextSprites = { ...activePackAssets.sprites, [targetKey]: dataUrl };
+        activePackAssets = { ...activePackAssets, sprites: nextSprites };
+        setPetPackSprites(settings.activePetId, nextSprites);
+        const { storedInBackend } = await savePetSpriteFile(
+          settings.activePetId,
+          targetKey,
+          dataUrl,
+        );
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          const nextSettingsSprites = { ...settings.customSprites };
+          if (storedInBackend) {
+            delete nextSettingsSprites[targetKey];
+          } else {
+            nextSettingsSprites[targetKey] = dataUrl;
+          }
+          settings.customSprites = clampSettings({
+            ...settings,
+            customSprites: nextSettingsSprites,
+          }).customSprites;
+        }
+        emitPetPackUpdated(settings.activePetId);
         persistAndSync();
       })
       .catch(() => {
@@ -2238,17 +3102,17 @@ async function initSettingsWindow(): Promise<void> {
     customPackError.hidden = true;
     const pack: CustomPetPack = {
       version: 1,
-      sprites: settings.customSprites,
-      barkDataUrl: settings.customSoundDataUrl,
-      barkName: settings.customSoundName,
-      yipDataUrl: settings.customYipDataUrl,
-      yawnDataUrl: settings.customYawnDataUrl,
+      sprites: activePackAssets.sprites,
+      barkDataUrl: activePackAssets.barkDataUrl,
+      barkName: activePackAssets.barkName,
+      yipDataUrl: activePackAssets.yipDataUrl,
+      yawnDataUrl: activePackAssets.yawnDataUrl,
     };
     const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'pom-custom-pack.json';
+    a.download = `${settings.activePetId}-pack.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -2274,7 +3138,7 @@ async function initSettingsWindow(): Promise<void> {
 
     void file
       .text()
-      .then((rawText) => {
+      .then(async (rawText) => {
         const parsed = JSON.parse(rawText) as Record<string, unknown>;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('Invalid JSON pack');
@@ -2286,19 +3150,19 @@ async function initSettingsWindow(): Promise<void> {
         const nextBark =
           'barkDataUrl' in parsed
             ? (parsed.barkDataUrl as string | null)
-            : settings.customSoundDataUrl;
+            : activePackAssets.barkDataUrl;
         const nextBarkName =
           'barkName' in parsed
             ? (parsed.barkName as string | null)
-            : settings.customSoundName;
+            : activePackAssets.barkName;
         const nextYip =
           'yipDataUrl' in parsed
             ? (parsed.yipDataUrl as string | null)
-            : settings.customYipDataUrl;
+            : activePackAssets.yipDataUrl;
         const nextYawn =
           'yawnDataUrl' in parsed
             ? (parsed.yawnDataUrl as string | null)
-            : settings.customYawnDataUrl;
+            : activePackAssets.yawnDataUrl;
 
         const cleaned = clampSettings({
           ...settings,
@@ -2319,13 +3183,61 @@ async function initSettingsWindow(): Promise<void> {
         }
 
         customPackError.hidden = true;
-        settings.customSprites = cleaned.customSprites;
-        settings.customSoundDataUrl = cleaned.customSoundDataUrl;
-        settings.customSoundName = cleaned.customSoundName;
-        settings.customYipDataUrl = cleaned.customYipDataUrl;
-        settings.customYawnDataUrl = cleaned.customYawnDataUrl;
-        setCustomSound(settings.customSoundDataUrl);
-        setCustomSprites(settings.customSprites);
+        const nextSettingsSprites: Record<string, string> = {};
+        for (const [key, dataUrl] of Object.entries(cleaned.customSprites)) {
+          const { storedInBackend } = await savePetSpriteFile(
+            settings.activePetId,
+            key,
+            dataUrl,
+          );
+          if (!storedInBackend) {
+            nextSettingsSprites[key] = dataUrl;
+          }
+        }
+        const barkRes = await savePetSoundFile(
+          settings.activePetId,
+          'bark',
+          cleaned.customSoundDataUrl,
+          cleaned.customSoundName,
+        );
+        const yipRes = await savePetSoundFile(
+          settings.activePetId,
+          'yip',
+          cleaned.customYipDataUrl,
+          null,
+        );
+        const yawnRes = await savePetSoundFile(
+          settings.activePetId,
+          'yawn',
+          cleaned.customYawnDataUrl,
+          null,
+        );
+
+        activePackAssets = {
+          sprites: cleaned.customSprites,
+          barkDataUrl: cleaned.customSoundDataUrl,
+          barkName: cleaned.customSoundName,
+          yipDataUrl: cleaned.customYipDataUrl,
+          yawnDataUrl: cleaned.customYawnDataUrl,
+        };
+        applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
+
+        if (settings.activePetId === BUILTIN_PET_ID) {
+          settings.customSprites = nextSettingsSprites;
+          settings.customSoundDataUrl = barkRes.storedInBackend
+            ? null
+            : cleaned.customSoundDataUrl;
+          settings.customSoundName = barkRes.storedInBackend
+            ? null
+            : cleaned.customSoundName;
+          settings.customYipDataUrl = yipRes.storedInBackend
+            ? null
+            : cleaned.customYipDataUrl;
+          settings.customYawnDataUrl = yawnRes.storedInBackend
+            ? null
+            : cleaned.customYawnDataUrl;
+        }
+        emitPetPackUpdated(settings.activePetId);
         persistAndSync();
       })
       .catch(() => {
@@ -2337,14 +3249,32 @@ async function initSettingsWindow(): Promise<void> {
   btnResetAllCustom.addEventListener('click', () => {
     customPackError.hidden = true;
     customActionAudioError.hidden = true;
-    settings.customSprites = {};
-    settings.customSoundDataUrl = null;
-    settings.customSoundName = null;
-    settings.customYipDataUrl = null;
-    settings.customYawnDataUrl = null;
-    setCustomSound(null);
-    setCustomSprites({});
-    persistAndSync();
+    studioSliceFeedback.hidden = true;
+    const keysToDelete = Object.keys(activePackAssets.sprites);
+    void Promise.all([
+      ...keysToDelete.map((k) => deletePetSpriteFile(settings.activePetId, k)),
+      savePetSoundFile(settings.activePetId, 'bark', null, null),
+      savePetSoundFile(settings.activePetId, 'yip', null, null),
+      savePetSoundFile(settings.activePetId, 'yawn', null, null),
+    ]).then(() => {
+      activePackAssets = {
+        sprites: {},
+        barkDataUrl: null,
+        barkName: null,
+        yipDataUrl: null,
+        yawnDataUrl: null,
+      };
+      applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
+      if (settings.activePetId === BUILTIN_PET_ID) {
+        settings.customSprites = {};
+        settings.customSoundDataUrl = null;
+        settings.customSoundName = null;
+        settings.customYipDataUrl = null;
+        settings.customYawnDataUrl = null;
+      }
+      emitPetPackUpdated(settings.activePetId);
+      persistAndSync();
+    });
   });
 
   window.addEventListener('resize', () => {
@@ -2390,7 +3320,7 @@ async function initSettingsWindow(): Promise<void> {
           previewPet.style.height = `${previewCfg.petSize}px`;
           previewPet.style.opacity = String(engine.getEffectiveOpacity(previewCfg.opacity));
           const petCtx = prepareHiDpiCanvas(previewPet, previewCfg.petSize);
-          engine.renderPet(petCtx, previewCfg, false);
+          engine.renderPet(petCtx, previewCfg, false, settings.activePetId);
         }
 
         let statusStr = t.actions[engine.action];
@@ -2407,13 +3337,15 @@ async function initSettingsWindow(): Promise<void> {
         }
       }
     } else if (activeTab === 'tricks') {
-      // Tab 2: Tricks (lazy-rendered ONLY while active!)
+      // Tab 2: Tricks (lazy-rendered ONLY while active! Fix Bug A: honor lastPetRenderMode in 'normal')
       if (tricksPlaying) {
         tricksElapsedMs += dtMs;
       }
       const stageCtx = prepareHiDpiCanvas(tricksStage, 300);
       const dirMeta = DIR_BY_ID[tricksDir];
-      if (settings.cursorMode === 'illustrated') {
+      const effectiveTricksMode =
+        settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
+      if (effectiveTricksMode === 'illustrated') {
         renderSpritePomeranian(stageCtx, {
           action: tricksAction,
           direction: tricksDir,
@@ -2422,6 +3354,7 @@ async function initSettingsWindow(): Promise<void> {
           sizePx: 300,
           darkSurface: false,
           showBubbles: settings.showBubbles,
+          petPackId: settings.activePetId,
         });
       } else {
         const cyc = ACTION_CYCLE_MS[tricksAction];
@@ -2458,6 +3391,7 @@ async function initSettingsWindow(): Promise<void> {
         showBubbles: settings.showBubbles,
         poseHint: def.poseHint,
         climbSide: def.climbSide,
+        petPackId: settings.activePetId,
       });
     }
 
