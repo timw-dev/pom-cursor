@@ -1,24 +1,35 @@
 # Pom Cursor
 
-A lightweight desktop cursor companion featuring a Black & Tan Pomeranian that trots, chases toys, plays tricks, and reacts to your mouse across your desktop.
+A lightweight desktop companion featuring a Black & Tan Pomeranian that follows your cursor or roams freely across your desktop—perching on windows, playing with toys, and reacting to your interactions.
 
 ## Features
 
 - **Two Visual Styles:** Switch between **2D Pup** (hand-illustrated sprite animations) and **3D Pup** (cel-shaded character with smooth turning and articulated motion), or return to your **Standard** cursor anytime.
-- **Four Pointer Modes:**
-  - **Bone** & **Ball** — toss and tease your pup with customizable toy colors and sizes (on Windows, your native system arrow seamlessly transforms into the selected toy without double-cursor overlap).
-  - **Pup as Cursor** — let the Pomeranian sit directly at your pointer.
-  - **System Arrow** — keep your standard OS arrow while the pup follows along.
+- **Dual Companion Modes:**
+  - **Follow Cursor:** Chase your pointer or toss **Bone** / **Ball** toys (on Windows, your native system arrow seamlessly transforms into the selected toy without double-cursor overlap), sit directly as **Pet Cursor**, or trail behind your **OS Cursor**.
+  - **Desktop Wander:** Let your pup roam autonomously across the desktop with **Ghost Fade** (fades transparent near the pointer so you can click underneath uninterrupted), **Run Away**, or **Just Watch** near-cursor behavior.
+- **Desktop & Window Interactions:**
+  - **Window Perching & Side-Edge Climbing:** Your pup hops onto active window titlebars, climbs along window side edges, and tumbles down with gravity when you shake a window.
+  - **SideHide Bezel Peek:** Gently tucks against screen edges and peeks back out when resting at the side of your display.
+  - **Glove Drag & Petting:** Switch to the **Glove** tool to pick up and carry your pup or pet its head and body for happy reactions.
+  - **On-Pet Right-Click Menu:** Right-click directly on your pup in Glove mode to pet, bark, switch tools, toggle modes, open Settings, or hide the pet.
+  - **Break & Water Reminder:** Optional periodic desktop nudge reminding you to take a water and eye break.
+- **Custom Pet Studio:** Customize every pose with your own sprite images and custom bark audio (`.mp3`, `.wav`, `.ogg`, up to 1.5 MB), and share or back up your creations offline with **`.json` Pet Pack Import/Export**.
 - **16 Playful Actions & Tricks:** Sit, walk, run, spin, barrel roll, left/right/both paws, bark, pant, stretch, lie down, sleep, wake up, loading spin, and idle reactions—all inspectable in the interactive **Tricks** viewer.
-- **Ambient Desktop Polish:** Optional running dust puffs, speech bubbles (`Woof!` / `Zzz`), gentle bark audio with volume control, and custom sound upload (`.mp3`, `.wav`, `.ogg`, up to 1.5 MB).
-- **Quick Controls:** Global toggle shortcut (`Cmd+Shift+P` on macOS, `Ctrl+Shift+P` on Windows), system tray menu, optional launch at startup, and **English / Vietnamese** UI switching.
+- **Global Hotkeys & Controls:**
+  - `Cmd/Ctrl + Shift + P` — Toggle pet on/off
+  - `Cmd/Ctrl + Shift + M` — Switch between Follow Cursor and Desktop Wander
+  - `Cmd/Ctrl + Shift + T` — Cycle interaction tool (Normal → Toy Lure → Glove)
+  - `Cmd/Ctrl + Shift + C` — Call pet to your cursor
+  - `Cmd/Ctrl + Shift + O` — Open Settings window
+  - Plus system tray menu, optional launch at startup, and **English / Vietnamese** UI switching.
 
 ## Privacy & Offline Guarantee
 
 Pom Cursor runs **100% locally and offline**:
 
-- **Zero network access:** Enforces a strict local Content Security Policy (`default-src 'self'`) with no telemetry, analytics, cloud sync, or external requests.
-- **Zero keyboard tracking:** Never installs keyboard hooks or reads keystrokes—only cursor coordinates, mouse button states, and scroll wheel events are observed to animate the companion.
+- **Zero network access:** Runs strictly offline with no telemetry, analytics, cloud sync, or external requests.
+- **Zero keyboard tracking:** Never logs or captures keystrokes—only cursor coordinates, mouse button states, and scroll wheel events are observed to animate the companion.
 - **Safe cursor restoration (Windows):** Automatically restores your standard Windows cursor on exit, mode switch, tray action, or unexpected crash.
 
 ## Building from Source

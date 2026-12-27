@@ -241,6 +241,9 @@ mod platform {
         let sel_level = sel_registerName(b"setLevel:\0".as_ptr().cast());
         msg_isize(ns_win, sel_level, OVERLAY_WINDOW_LEVEL);
 
+        let sel_accepts_moved = sel_registerName(b"setAcceptsMouseMovedEvents:\0".as_ptr().cast());
+        msg_bool(ns_win, sel_accepts_moved, true);
+
         let sel_ignores_mouse = sel_registerName(b"setIgnoresMouseEvents:\0".as_ptr().cast());
         msg_bool(ns_win, sel_ignores_mouse, true);
 
@@ -338,8 +341,80 @@ mod platform {
         }
     }
 
+    unsafe fn apply_ns_window_ignores_mouse(window: &WebviewWindow, ignores: bool) {
+        let Some(ns_win) = ns_window_ptr(window) else {
+            return;
+        };
+        let sel_ignores_mouse = sel_registerName(b"setIgnoresMouseEvents:\0".as_ptr().cast());
+        let msg_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        msg_bool(ns_win, sel_ignores_mouse, ignores);
+    }
+
+    pub fn set_macos_overlay_ignores_mouse(window: &WebviewWindow, ignores: bool) {
+        unsafe {
+            if pthread_main_np() != 0 {
+                apply_ns_window_ignores_mouse(window, ignores);
+            } else {
+                let win = window.clone();
+                if let Err(e) = window.run_on_main_thread(move || {
+                    apply_ns_window_ignores_mouse(&win, ignores);
+                }) {
+                    eprintln!(
+                        "[pom-cursor] set_macos_overlay_ignores_mouse run_on_main_thread failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
+    unsafe fn apply_macos_app_activation(window: &WebviewWindow) {
+        let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+        if !ns_app_cls.is_null() {
+            let sel_shared = sel_registerName(c"sharedApplication".as_ptr());
+            let msg_get_id: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let ns_app = msg_get_id(ns_app_cls, sel_shared);
+            if !ns_app.is_null() {
+                let sel_activate = sel_registerName(c"activateIgnoringOtherApps:".as_ptr());
+                let msg_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) =
+                    std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+                msg_bool(ns_app, sel_activate, true);
+            }
+        }
+
+        if let Some(ns_win) = ns_window_ptr(window) {
+            let sel_make_key = sel_registerName(c"makeKeyAndOrderFront:".as_ptr());
+            let msg_id: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            msg_id(ns_win, sel_make_key, std::ptr::null_mut());
+        }
+    }
+
+    pub fn activate_macos_app_for_window(window: &WebviewWindow) {
+        unsafe {
+            if pthread_main_np() != 0 {
+                apply_macos_app_activation(window);
+            } else {
+                let win = window.clone();
+                if let Err(e) = window.run_on_main_thread(move || {
+                    apply_macos_app_activation(&win);
+                }) {
+                    eprintln!(
+                        "[pom-cursor] activate_macos_app_for_window run_on_main_thread failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
     pub fn main_display_bounds() -> CGRect {
         unsafe { CGDisplayBounds(CGMainDisplayID()) }
+    }
+
+    pub fn active_display_bounds_for_point(x: f64, y: f64) -> CGRect {
+        let (_id, rect) = display_for_point(x, y);
+        rect
     }
 
     fn rect_contains(rect: &CGRect, x: f64, y: f64) -> bool {
@@ -390,17 +465,26 @@ mod platform {
         }
     }
 
-    fn global_cursor_location() -> CGPoint {
+    fn try_global_cursor_location() -> Option<CGPoint> {
         unsafe {
             let ev = CGEventCreate(std::ptr::null());
-            if !ev.is_null() {
-                let loc = CGEventGetLocation(ev);
-                CFRelease(ev);
-                loc
-            } else {
-                CGPoint { x: 0.0, y: 0.0 }
+            if ev.is_null() {
+                return None;
             }
+            let loc = CGEventGetLocation(ev);
+            CFRelease(ev);
+            Some(loc)
         }
+    }
+
+    fn global_cursor_location() -> CGPoint {
+        try_global_cursor_location().unwrap_or(CGPoint { x: 0.0, y: 0.0 })
+    }
+
+    pub fn current_cursor_local(_app: &AppHandle) -> Option<(f64, f64)> {
+        let pt = try_global_cursor_location()?;
+        let (_active_id, active_bounds) = display_for_point(pt.x, pt.y);
+        Some((pt.x - active_bounds.origin.x, pt.y - active_bounds.origin.y))
     }
 
     pub struct DisplayTracker {
@@ -661,6 +745,24 @@ mod platform {
             (x, y, left, right, middle, wheel, 0)
         }
     }
+
+    pub fn current_cursor_local(app: &tauri::AppHandle) -> Option<(f64, f64)> {
+        use tauri::Manager;
+        let overlay = app.get_webview_window("overlay")?;
+        let sf = overlay.scale_factor().unwrap_or(1.0).max(1.0);
+        let (wx, wy) = overlay
+            .outer_position()
+            .ok()
+            .map(|p| (p.x as f64, p.y as f64))
+            .unwrap_or((0.0, 0.0));
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            if GetCursorPos(&mut pt) == 0 {
+                return None;
+            }
+        }
+        Some(((pt.x as f64 - wx) / sf, (pt.y as f64 - wy) / sf))
+    }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -695,12 +797,34 @@ mod platform {
             (400.0, 300.0, false, false, false, 0, 0)
         }
     }
+
+    pub fn current_cursor_local(_app: &tauri::AppHandle) -> Option<(f64, f64)> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use platform::{
-    configure_macos_overlay_window, main_display_bounds, set_macos_overlay_frame,
+    activate_macos_app_for_window, active_display_bounds_for_point, configure_macos_overlay_window,
+    main_display_bounds, set_macos_overlay_frame, set_macos_overlay_ignores_mouse, CGPoint,
+    CGRect, CGSize,
 };
+
+static LAST_CURSOR_LOCAL: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+static WAKE_POLLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn wake_mouse_poller() {
+    WAKE_POLLER.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn current_cursor_local(app: &AppHandle) -> Option<(f64, f64)> {
+    if let Some(pos) = platform::current_cursor_local(app) {
+        if pos.0.is_finite() && pos.1.is_finite() {
+            return Some(pos);
+        }
+    }
+    LAST_CURSOR_LOCAL.lock().ok().and_then(|g| *g)
+}
 
 #[allow(dead_code)]
 pub fn desktop_bounds() -> DesktopBounds {
@@ -733,6 +857,13 @@ pub fn start_mouse_poller(app: AppHandle) {
 
             let (x, y, left, right, middle, wheel_delta, display_id) =
                 tracker.sample(&app, &overlay);
+
+            if let Ok(mut guard) = LAST_CURSOR_LOCAL.lock() {
+                *guard = Some((x, y));
+            }
+            if WAKE_POLLER.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                last_activity = Instant::now();
+            }
 
             let mut double_click = false;
             if left && !prev_left {

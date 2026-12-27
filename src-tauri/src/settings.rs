@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -13,6 +14,34 @@ fn default_approach_toy_on_idle() -> bool {
 
 fn default_sound_volume() -> f64 {
     1.5
+}
+
+fn default_companion_mode() -> String {
+    "cursor".to_string()
+}
+
+fn default_wander_tool() -> String {
+    "normal".to_string()
+}
+
+fn default_wander_avoid_radius() -> f64 {
+    110.0
+}
+
+fn default_window_perch_enabled() -> bool {
+    true
+}
+
+fn default_wander_cursor_reaction() -> String {
+    "fade".to_string()
+}
+
+fn default_reminder_enabled() -> bool {
+    false
+}
+
+fn default_reminder_interval_min() -> u32 {
+    45
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,8 +69,28 @@ pub struct AppSettings {
     pub custom_sound_name: Option<String>,
     #[serde(default)]
     pub custom_sound_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_yip_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_yawn_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_sprites: HashMap<String, String>,
     pub run_at_startup: bool,
     pub hotkey: String,
+    #[serde(default = "default_companion_mode")]
+    pub companion_mode: String,
+    #[serde(default = "default_wander_tool")]
+    pub wander_tool: String,
+    #[serde(default = "default_wander_avoid_radius")]
+    pub wander_avoid_radius: f64,
+    #[serde(default = "default_window_perch_enabled")]
+    pub window_perch_enabled: bool,
+    #[serde(default = "default_wander_cursor_reaction")]
+    pub wander_cursor_reaction: String,
+    #[serde(default = "default_reminder_enabled")]
+    pub reminder_enabled: bool,
+    #[serde(default = "default_reminder_interval_min")]
+    pub reminder_interval_min: u32,
 }
 
 impl Default for AppSettings {
@@ -65,10 +114,24 @@ impl Default for AppSettings {
             sound_volume: default_sound_volume(),
             custom_sound_name: None,
             custom_sound_data_url: None,
+            custom_yip_data_url: None,
+            custom_yawn_data_url: None,
+            custom_sprites: HashMap::new(),
             run_at_startup: true,
             hotkey: "CommandOrControl+Shift+P".to_string(),
+            companion_mode: default_companion_mode(),
+            wander_tool: default_wander_tool(),
+            wander_avoid_radius: default_wander_avoid_radius(),
+            window_perch_enabled: default_window_perch_enabled(),
+            wander_cursor_reaction: default_wander_cursor_reaction(),
+            reminder_enabled: default_reminder_enabled(),
+            reminder_interval_min: default_reminder_interval_min(),
         }
     }
+}
+
+fn is_valid_audio_data_url(data_url: &str) -> bool {
+    data_url.starts_with("data:audio/") && data_url.len() <= 2_200_000
 }
 
 pub fn sanitize_settings(settings: &mut AppSettings) {
@@ -102,11 +165,63 @@ pub fn sanitize_settings(settings: &mut AppSettings) {
     }
 
     if let Some(ref data_url) = settings.custom_sound_data_url {
-        if !data_url.starts_with("data:audio/") || data_url.len() > 2_200_000 {
+        if !is_valid_audio_data_url(data_url) {
             settings.custom_sound_data_url = None;
             settings.custom_sound_name = None;
         }
     }
+
+    if let Some(ref data_url) = settings.custom_yip_data_url {
+        if !is_valid_audio_data_url(data_url) {
+            settings.custom_yip_data_url = None;
+        }
+    }
+
+    if let Some(ref data_url) = settings.custom_yawn_data_url {
+        if !is_valid_audio_data_url(data_url) {
+            settings.custom_yawn_data_url = None;
+        }
+    }
+
+    let mut kept_sprites = 0usize;
+    settings.custom_sprites.retain(|key, value| {
+        if kept_sprites >= 40 {
+            return false;
+        }
+        let valid_key = !key.is_empty()
+            && key.len() <= 32
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let valid_val = value.starts_with("data:image/") && value.len() <= 450_000;
+        if valid_key && valid_val {
+            kept_sprites += 1;
+            true
+        } else {
+            false
+        }
+    });
+
+    if !matches!(settings.companion_mode.as_str(), "cursor" | "wander") {
+        settings.companion_mode = default_companion_mode();
+    }
+
+    if !matches!(settings.wander_tool.as_str(), "normal" | "toy" | "glove") {
+        settings.wander_tool = default_wander_tool();
+    }
+
+    if !settings.wander_avoid_radius.is_finite() {
+        settings.wander_avoid_radius = default_wander_avoid_radius();
+    } else {
+        settings.wander_avoid_radius = settings.wander_avoid_radius.clamp(60.0, 200.0);
+    }
+
+    if !matches!(
+        settings.wander_cursor_reaction.as_str(),
+        "fade" | "flee" | "watch"
+    ) {
+        settings.wander_cursor_reaction = default_wander_cursor_reaction();
+    }
+
+    settings.reminder_interval_min = settings.reminder_interval_min.clamp(15, 120);
 }
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -245,6 +360,13 @@ mod tests {
         assert_eq!(parsed.sound_volume, 1.5);
         assert_eq!(parsed.custom_sound_name, None);
         assert_eq!(parsed.custom_sound_data_url, None);
+        assert_eq!(parsed.companion_mode, "cursor");
+        assert_eq!(parsed.wander_tool, "normal");
+        assert_eq!(parsed.wander_avoid_radius, 110.0);
+        assert!(parsed.window_perch_enabled);
+        assert_eq!(parsed.wander_cursor_reaction, "fade");
+        assert!(!parsed.reminder_enabled);
+        assert_eq!(parsed.reminder_interval_min, 45);
     }
 
     #[test]
@@ -368,5 +490,201 @@ mod tests {
             sanitize_settings(&mut s);
             assert_eq!(s.idle_behavior, "playful");
         }
+    }
+
+    #[test]
+    fn wander_fields_deserialize_camel_case_and_sanitize() {
+        let json = r#"{
+            "companionMode": "wander",
+            "wanderTool": "glove",
+            "wanderAvoidRadius": 145.5,
+            "windowPerchEnabled": false
+        }"#;
+        let mut parsed: AppSettings = serde_json::from_str(json).expect("deserialize wander json");
+        sanitize_settings(&mut parsed);
+        assert_eq!(parsed.companion_mode, "wander");
+        assert_eq!(parsed.wander_tool, "glove");
+        assert_eq!(parsed.wander_avoid_radius, 145.5);
+        assert!(!parsed.window_perch_enabled);
+
+        for mode in ["cursor", "wander"] {
+            let mut s = AppSettings {
+                companion_mode: mode.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.companion_mode, mode);
+        }
+        for invalid in ["", "roam", "desktop"] {
+            let mut s = AppSettings {
+                companion_mode: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.companion_mode, "cursor");
+        }
+
+        for tool in ["normal", "toy", "glove"] {
+            let mut s = AppSettings {
+                wander_tool: tool.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_tool, tool);
+        }
+        for invalid in ["", "ball", "bone", "hand"] {
+            let mut s = AppSettings {
+                wander_tool: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_tool, "normal");
+        }
+
+        let mut low = AppSettings {
+            wander_avoid_radius: 10.0,
+            ..Default::default()
+        };
+        sanitize_settings(&mut low);
+        assert_eq!(low.wander_avoid_radius, 60.0);
+
+        let mut high = AppSettings {
+            wander_avoid_radius: 400.0,
+            ..Default::default()
+        };
+        sanitize_settings(&mut high);
+        assert_eq!(high.wander_avoid_radius, 200.0);
+
+        for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid = AppSettings {
+                wander_avoid_radius: non_finite,
+                ..Default::default()
+            };
+            sanitize_settings(&mut invalid);
+            assert_eq!(invalid.wander_avoid_radius, 110.0);
+        }
+    }
+
+    #[test]
+    fn sanitize_custom_sprites_and_extra_audio_data_urls() {
+        let mut sprites = HashMap::new();
+        sprites.insert(
+            "idle_1".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "bad_url".to_string(),
+            "http://evil.example/pet.png".to_string(),
+        );
+        sprites.insert(
+            "too_big".to_string(),
+            format!("data:image/png;base64,{}", "A".repeat(450_000)),
+        );
+        sprites.insert(
+            "bad-key!".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "k".repeat(33),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+
+        let mut s = AppSettings {
+            custom_sprites: sprites,
+            custom_yip_data_url: Some("data:audio/wav;base64,UklGRg==".to_string()),
+            custom_yawn_data_url: Some("https://evil.example/yawn.wav".to_string()),
+            ..Default::default()
+        };
+        sanitize_settings(&mut s);
+
+        assert_eq!(s.custom_sprites.len(), 1);
+        assert_eq!(
+            s.custom_sprites.get("idle_1").map(String::as_str),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        assert!(!s.custom_sprites.contains_key("bad_url"));
+        assert!(!s.custom_sprites.contains_key("too_big"));
+        assert!(!s.custom_sprites.contains_key("bad-key!"));
+        assert!(s.custom_yip_data_url.is_some());
+        assert_eq!(s.custom_yawn_data_url, None);
+
+        // Enforce 40-entry cap on valid sprites
+        let mut many = HashMap::new();
+        for i in 0..45 {
+            many.insert(
+                format!("frame_{i}"),
+                "data:image/png;base64,iVBORw0KGgo=".to_string(),
+            );
+        }
+        let mut capped = AppSettings {
+            custom_sprites: many,
+            ..Default::default()
+        };
+        sanitize_settings(&mut capped);
+        assert_eq!(capped.custom_sprites.len(), 40);
+    }
+
+    #[test]
+    fn sanitize_wander_cursor_reaction_and_reminder_fields() {
+        let json = r#"{
+            "wanderCursorReaction": "watch",
+            "reminderEnabled": true,
+            "reminderIntervalMin": 60
+        }"#;
+        let mut parsed: AppSettings = serde_json::from_str(json).expect("deserialize reminder json");
+        sanitize_settings(&mut parsed);
+        assert_eq!(parsed.wander_cursor_reaction, "watch");
+        assert!(parsed.reminder_enabled);
+        assert_eq!(parsed.reminder_interval_min, 60);
+
+        for reaction in ["fade", "flee", "watch"] {
+            let mut s = AppSettings {
+                wander_cursor_reaction: reaction.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_cursor_reaction, reaction);
+        }
+
+        for invalid in ["", "ignore", "spin", "hide"] {
+            let mut s = AppSettings {
+                wander_cursor_reaction: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_cursor_reaction, "fade");
+        }
+
+        let mut low = AppSettings {
+            reminder_interval_min: 1,
+            ..Default::default()
+        };
+        sanitize_settings(&mut low);
+        assert_eq!(low.reminder_interval_min, 15);
+
+        let mut high = AppSettings {
+            reminder_interval_min: 999,
+            ..Default::default()
+        };
+        sanitize_settings(&mut high);
+        assert_eq!(high.reminder_interval_min, 120);
+
+        let mut mid = AppSettings {
+            reminder_interval_min: 15,
+            ..Default::default()
+        };
+        sanitize_settings(&mut mid);
+        assert_eq!(mid.reminder_interval_min, 15);
+
+        let mut max_ok = AppSettings {
+            reminder_interval_min: 120,
+            ..Default::default()
+        };
+        sanitize_settings(&mut max_ok);
+        assert_eq!(max_ok.reminder_interval_min, 120);
     }
 }

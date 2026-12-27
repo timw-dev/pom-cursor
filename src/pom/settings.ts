@@ -2,6 +2,9 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Lang } from './i18n';
 
 export type CursorMode = 'normal' | 'smooth3d' | 'illustrated';
+export type CompanionMode = 'cursor' | 'wander';
+export type WanderTool = 'normal' | 'toy' | 'glove';
+export type WanderCursorReaction = 'fade' | 'flee' | 'watch';
 export type PointerMode = 'system' | 'pet' | 'ball' | 'bone';
 export type IdleBehavior = 'playful' | 'calm' | 'awake';
 
@@ -13,10 +16,20 @@ export const BONE_COLORS: readonly BoneColor[] = ['#F8EED8', '#FFD6E0', '#C9F2E3
 
 export const MAX_CUSTOM_SOUND_DATA_URL_LEN = 2_200_000;
 export const MAX_CUSTOM_SOUND_NAME_LEN = 80;
+export const MAX_CUSTOM_SPRITES = 40;
+export const MAX_CUSTOM_SPRITE_DATA_URL_LEN = 450_000;
+const CUSTOM_SPRITE_KEY_RE = /^[a-z0-9_]{1,32}$/i;
 
 export interface PomSettings {
   lang: Lang;
   cursorMode: CursorMode;
+  companionMode: CompanionMode;
+  wanderTool: WanderTool;
+  wanderCursorReaction: WanderCursorReaction;
+  wanderAvoidRadius: number;
+  windowPerchEnabled: boolean;
+  reminderEnabled: boolean;
+  reminderIntervalMin: number;
   pointerMode: PointerMode;
   ballColor: BallColor;
   boneColor: BoneColor;
@@ -33,6 +46,9 @@ export interface PomSettings {
   soundVolume: number;
   customSoundName: string | null;
   customSoundDataUrl: string | null;
+  customSprites: Record<string, string>;
+  customYipDataUrl: string | null;
+  customYawnDataUrl: string | null;
   runAtStartup: boolean;
   hotkey: string;
 }
@@ -40,6 +56,13 @@ export interface PomSettings {
 export const DEFAULT_SETTINGS: PomSettings = {
   lang: 'vi',
   cursorMode: 'illustrated',
+  companionMode: 'cursor',
+  wanderTool: 'normal',
+  wanderCursorReaction: 'fade',
+  wanderAvoidRadius: 110,
+  windowPerchEnabled: true,
+  reminderEnabled: false,
+  reminderIntervalMin: 45,
   pointerMode: 'bone',
   ballColor: '#C8EB4A',
   boneColor: '#FFE8A3',
@@ -56,6 +79,9 @@ export const DEFAULT_SETTINGS: PomSettings = {
   soundVolume: 1.5,
   customSoundName: null,
   customSoundDataUrl: null,
+  customSprites: {},
+  customYipDataUrl: null,
+  customYawnDataUrl: null,
   runAtStartup: true,
   hotkey: 'CommandOrControl+Shift+P',
 };
@@ -100,12 +126,73 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
     merged.customSoundName = null;
   }
 
+  merged.customYipDataUrl =
+    typeof merged.customYipDataUrl === 'string' &&
+    merged.customYipDataUrl.startsWith('data:audio/') &&
+    merged.customYipDataUrl.length <= MAX_CUSTOM_SOUND_DATA_URL_LEN
+      ? merged.customYipDataUrl
+      : null;
+
+  merged.customYawnDataUrl =
+    typeof merged.customYawnDataUrl === 'string' &&
+    merged.customYawnDataUrl.startsWith('data:audio/') &&
+    merged.customYawnDataUrl.length <= MAX_CUSTOM_SOUND_DATA_URL_LEN
+      ? merged.customYawnDataUrl
+      : null;
+
+  const cleanSprites: Record<string, string> = {};
+  if (raw.customSprites && typeof raw.customSprites === 'object' && !Array.isArray(raw.customSprites)) {
+    let count = 0;
+    for (const [k, v] of Object.entries(raw.customSprites)) {
+      if (count >= MAX_CUSTOM_SPRITES) break;
+      if (
+        CUSTOM_SPRITE_KEY_RE.test(k) &&
+        typeof v === 'string' &&
+        v.startsWith('data:image/') &&
+        v.length <= MAX_CUSTOM_SPRITE_DATA_URL_LEN
+      ) {
+        cleanSprites[k] = v;
+        count += 1;
+      }
+    }
+  }
+  merged.customSprites = cleanSprites;
+
   if (!BALL_COLORS.includes(merged.ballColor)) merged.ballColor = DEFAULT_SETTINGS.ballColor;
   if (!BONE_COLORS.includes(merged.boneColor)) merged.boneColor = DEFAULT_SETTINGS.boneColor;
   if (merged.lang !== 'vi' && merged.lang !== 'en') merged.lang = DEFAULT_SETTINGS.lang;
   if (merged.cursorMode !== 'normal' && merged.cursorMode !== 'smooth3d' && merged.cursorMode !== 'illustrated') {
     merged.cursorMode = DEFAULT_SETTINGS.cursorMode;
   }
+  if (merged.companionMode !== 'cursor' && merged.companionMode !== 'wander') {
+    merged.companionMode = DEFAULT_SETTINGS.companionMode;
+  }
+  if (merged.wanderTool !== 'normal' && merged.wanderTool !== 'toy' && merged.wanderTool !== 'glove') {
+    merged.wanderTool = DEFAULT_SETTINGS.wanderTool;
+  }
+  if (
+    merged.wanderCursorReaction !== 'fade' &&
+    merged.wanderCursorReaction !== 'flee' &&
+    merged.wanderCursorReaction !== 'watch'
+  ) {
+    merged.wanderCursorReaction = DEFAULT_SETTINGS.wanderCursorReaction;
+  }
+  const rawAvoidRadius = Number(merged.wanderAvoidRadius);
+  merged.wanderAvoidRadius = Number.isFinite(rawAvoidRadius)
+    ? Math.min(200, Math.max(60, Math.round(rawAvoidRadius)))
+    : DEFAULT_SETTINGS.wanderAvoidRadius;
+  merged.windowPerchEnabled =
+    typeof merged.windowPerchEnabled === 'boolean'
+      ? merged.windowPerchEnabled
+      : DEFAULT_SETTINGS.windowPerchEnabled;
+  merged.reminderEnabled =
+    typeof merged.reminderEnabled === 'boolean'
+      ? merged.reminderEnabled
+      : DEFAULT_SETTINGS.reminderEnabled;
+  const rawReminderMin = Number(merged.reminderIntervalMin);
+  merged.reminderIntervalMin = Number.isFinite(rawReminderMin)
+    ? Math.min(120, Math.max(15, Math.round(rawReminderMin)))
+    : DEFAULT_SETTINGS.reminderIntervalMin;
   if (
     merged.pointerMode !== 'system' &&
     merged.pointerMode !== 'pet' &&
