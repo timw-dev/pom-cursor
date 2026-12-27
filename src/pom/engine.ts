@@ -135,6 +135,13 @@ export class PomEngine {
   private isGloveDragging = false;
   private isAirborneFall = false;
   poseHint: SpritePoseHint | undefined = undefined;
+  isClimbingWindow = false;
+  climbSide: -1 | 1 = -1;
+  climbTargetY = 0;
+  private climbFinalTargetX: number | null = null;
+  isSideHiding: -1 | 0 | 1 = 0;
+  private currentHoverFade = 1.0;
+  private targetHoverFade = 1.0;
   private gloveDragOffsetX = 0;
   private gloveDragOffsetY = 0;
   private wasGloveAirborne = false;
@@ -145,7 +152,11 @@ export class PomEngine {
   private glovePetIndex = 0;
   private toolToastText = '';
   private toolToastStartTs = 0;
+  private toolToastDurationMs = 1400;
   private toolToastUntilTs = 0;
+  private nextReminderTs = 0;
+  private prevReminderEnabled = false;
+  private prevReminderIntervalMin = 45;
   private callTarget: { x: number; y: number; wantPerch: boolean; untilTs: number } | null = null;
   private lastPetSize = 72;
   private lastStepNow = 0;
@@ -412,11 +423,37 @@ export class PomEngine {
 
     if (!platform) {
       this.isPerched = false;
+      if (this.isClimbingWindow) {
+        this.isClimbingWindow = false;
+        this.climbFinalTargetX = null;
+        this.velY = 0;
+      }
       return;
     }
 
     const floorY = this.getWanderFloorY(this.lastPetSize);
     const platTopY = this.getPlatformTopY(platform, this.lastPetSize, floorY);
+
+    if (this.isClimbingWindow && !this.isGloveDragging) {
+      if (shaken) {
+        this.isClimbingWindow = false;
+        this.climbFinalTargetX = null;
+        this.perchBlockUntil = now + 1800;
+        this.velY = -120;
+        this.velX = this.climbSide * 85;
+        this.rollDir = this.velX >= 0 ? 1 : -1;
+        this.tumbleOnLandingBark = true;
+        this.triggerBurst('roll', 650, now);
+      } else if (prev) {
+        const dx = platform.x - prev.x;
+        const dy = platform.y - prev.y;
+        this.petX = clamp(this.petX + dx, 12, this.boxW - 12);
+        this.petY = clamp(this.petY + dy, 18, floorY);
+        this.climbTargetY = platTopY;
+      }
+      return;
+    }
+
     const nearTop =
       this.isPerched ||
       (this.isOverPlatform(this.petX, platform) &&
@@ -436,10 +473,10 @@ export class PomEngine {
         this.velX = (this.petX <= platform.x + platform.width * 0.5 ? -1 : 1) * 85;
         this.rollDir = this.velX >= 0 ? 1 : -1;
         this.tumbleOnLandingBark = true;
+        this.triggerBurst('roll', 650, now);
         this.wanderPatrolTargetX = null;
         this.wanderPatrolWantPerch = false;
         this.wanderPauseUntil = 0;
-        this.triggerBurst('roll', 650, now);
       } else if (this.isPerched) {
         const dy = prev ? platform.y - prev.y : 0;
         if (!this.isOverPlatform(this.petX, platform) || dy > 24) {
@@ -461,6 +498,9 @@ export class PomEngine {
     this.wakeFromIdle(now);
     this.isGloveDragging = true;
     this.isPerched = false;
+    this.isClimbingWindow = false;
+    this.climbFinalTargetX = null;
+    this.isSideHiding = 0;
     this.callTarget = null;
     this.tumbleOnLandingBark = false;
     this.burst = null;
@@ -476,7 +516,7 @@ export class PomEngine {
 
   moveGloveDrag(x: number, y: number): void {
     if (!this.isGloveDragging) return;
-    const nx = clamp(x + this.gloveDragOffsetX, 18, this.boxW - 18);
+    const nx = clamp(x + this.gloveDragOffsetX, 12, this.boxW - 12);
     const ny = clamp(y + this.gloveDragOffsetY, 18, this.boxH - 18);
     const dx = nx - this.petX;
     this.velX = clamp(dx * 10, -200, 200);
@@ -497,6 +537,24 @@ export class PomEngine {
     if (!this.isGloveDragging) return;
     this.isGloveDragging = false;
     const floorY = this.getWanderFloorY(this.lastPetSize);
+    const onBottomFloor = this.petY >= floorY - 12;
+    if (!onBottomFloor && (this.petX <= 26 || this.petX >= this.boxW - 26)) {
+      const side: -1 | 1 = this.petX <= 26 ? -1 : 1;
+      this.isSideHiding = side;
+      this.wasGloveAirborne = false;
+      this.velX = 0;
+      this.velY = 0;
+      this.petX =
+        side === -1
+          ? Math.max(8, this.lastPetSize * 0.16)
+          : this.boxW - Math.max(8, this.lastPetSize * 0.16);
+      this.petY = clamp(this.petY, Math.max(28, this.lastPetSize * 0.45), floorY - 14);
+      this.yawRad = side === -1 ? (35 * Math.PI) / 180 : (145 * Math.PI) / 180;
+      this.direction = side === -1 ? 'se' : 'sw';
+      this.poseHint = 'peek';
+      return;
+    }
+
     const platform = this.wanderPlatform;
     const supportY =
       platform &&
@@ -515,43 +573,148 @@ export class PomEngine {
     this.wakeFromIdle(now);
     this.wasGloveAirborne = false;
     this.callTarget = null;
+    const petSz = settings?.petSize ?? this.lastPetSize;
     const dx = x - this.petX;
-    const dy = y - (this.petY + this.lastPetSize * 0.14);
+    const dy = y - (this.petY + petSz * 0.14);
     if (Math.hypot(dx, dy) > 4) {
       this.updateDirectionAntiSpin(Math.atan2(dy, dx), 0.12, now, 18);
     }
 
-    const cycle: readonly ActionId[] = ['leftPaw', 'rightPaw', 'pant', 'bark'];
-    const happyAction = cycle[this.glovePetIndex % cycle.length];
-    this.glovePetIndex = (this.glovePetIndex + 1) % cycle.length;
-
     const strings = UI_STRINGS[settings?.lang ?? 'vi'];
-    this.happyBubbleText = happyAction === 'bark' ? strings.petWoof : strings.petHeart;
-    this.happyWoofStartAnimMs = this.animTimeMs;
-    this.happyWoofUntilTs = now + 760;
+    const isHeadZone = y <= this.petY + petSz * 0.05;
 
-    this.triggerBurst(happyAction, 700, now, 'petHappy');
+    if (isHeadZone) {
+      const headCycle: readonly ActionId[] = ['pant', 'leftPaw', 'rightPaw'];
+      const happyAction = headCycle[this.glovePetIndex % headCycle.length];
+      this.glovePetIndex = (this.glovePetIndex + 1) % headCycle.length;
 
-    if (settings?.soundEnabled && settings.soundVolume > 0) {
-      playYip(
-        Math.min(1.5, settings.soundVolume * 0.85),
-        settings.customYipDataUrl,
-        true,
-      );
+      this.happyBubbleText = strings.petHeart;
+      this.happyWoofStartAnimMs = this.animTimeMs;
+      this.happyWoofUntilTs = now + 760;
+      this.triggerBurst(happyAction, 700, now, 'petHappy');
+
+      if (settings?.soundEnabled && settings.soundVolume > 0) {
+        playYip(
+          Math.min(1.5, settings.soundVolume * 0.85),
+          settings.customYipDataUrl,
+          true,
+        );
+      }
+    } else {
+      const bodyAction: ActionId = this.glovePetIndex % 2 === 0 ? 'leftPaw' : 'bark';
+      this.glovePetIndex = (this.glovePetIndex + 1) % 6;
+
+      this.happyBubbleText = strings.petWoof;
+      this.happyWoofStartAnimMs = this.animTimeMs;
+      this.happyWoofUntilTs = now + 760;
+      this.triggerBurst(bodyAction, 660, now);
+
+      if (settings?.soundEnabled && settings.soundVolume > 0) {
+        playPuppyBark(
+          Math.min(1.2, settings.soundVolume * 0.72),
+          settings.customSoundDataUrl,
+          true,
+        );
+      }
     }
   }
 
-  showToolToast(label: string, now = performance.now()): void {
+  showToolToast(label: string, durationMs = 1400, now = performance.now()): void {
     const text = label.trim();
     if (!text) return;
     this.toolToastText = text;
     this.toolToastStartTs = now;
-    this.toolToastUntilTs = now + 1400;
+    this.toolToastDurationMs = Math.max(400, durationMs);
+    this.toolToastUntilTs = now + this.toolToastDurationMs;
+  }
+
+  getEffectiveOpacity(baseOpacity: number): number {
+    return clamp(baseOpacity * this.currentHoverFade, 0, 1);
+  }
+
+  private stepHoverFade(dtSec: number, target: number): void {
+    this.targetHoverFade = clamp(target, 0.05, 1);
+    const diff = this.targetHoverFade - this.currentHoverFade;
+    if (Math.abs(diff) < 0.002) {
+      this.currentHoverFade = this.targetHoverFade;
+    } else {
+      this.currentHoverFade += diff * Math.min(1, dtSec * 10);
+    }
+  }
+
+  private stepReminder(now: number, settings: PomSettings): void {
+    if (
+      settings.reminderEnabled !== this.prevReminderEnabled ||
+      settings.reminderIntervalMin !== this.prevReminderIntervalMin
+    ) {
+      this.prevReminderEnabled = settings.reminderEnabled;
+      this.prevReminderIntervalMin = settings.reminderIntervalMin;
+      this.nextReminderTs = settings.reminderEnabled
+        ? now + settings.reminderIntervalMin * 60_000
+        : 0;
+    }
+
+    if (!settings.reminderEnabled) {
+      this.nextReminderTs = 0;
+      return;
+    }
+
+    if (this.nextReminderTs === 0) {
+      this.nextReminderTs = now + settings.reminderIntervalMin * 60_000;
+      return;
+    }
+
+    if (now >= this.nextReminderTs) {
+      this.nextReminderTs = now + settings.reminderIntervalMin * 60_000;
+      if (settings.cursorMode !== 'normal') {
+        this.wakeFromIdle(now);
+        this.wanderPauseUntil = 0;
+        const wakeAction: ActionId =
+          this.action === 'sleep' || this.action === 'lieDown' ? 'stretch' : 'bark';
+        this.triggerBurst(wakeAction, 900, now);
+        this.showToolToast(UI_STRINGS[settings.lang].reminderBubble, 5500, now);
+        if (this.canPlaySpontaneousIdleSound(settings)) {
+          playPuppyBark(
+            Math.min(1.1, settings.soundVolume * 0.72),
+            settings.customSoundDataUrl,
+          );
+        }
+      }
+    }
+  }
+
+  private chooseClimbEdge(
+    platform: WanderPlatform,
+    petSize: number,
+    minX: number,
+    maxX: number,
+  ): { side: -1 | 1; edgeX: number } {
+    const edgePad = Math.max(8, petSize * 0.16);
+    const leftEdgeX = clamp(platform.x - edgePad, minX, maxX);
+    const rightEdgeX = clamp(platform.x + platform.width + edgePad, minX, maxX);
+    const leftUsable = platform.x >= 26;
+    const rightUsable = platform.x + platform.width <= this.boxW - 26;
+
+    let side: -1 | 1;
+    if (leftUsable && !rightUsable) {
+      side = -1;
+    } else if (!leftUsable && rightUsable) {
+      side = 1;
+    } else {
+      side = Math.abs(this.petX - leftEdgeX) <= Math.abs(this.petX - rightEdgeX) ? -1 : 1;
+    }
+    return {
+      side,
+      edgeX: side === -1 ? leftEdgeX : rightEdgeX,
+    };
   }
 
   callPetTo(x: number, y: number, settings: PomSettings, now = performance.now()): void {
     this.wakeFromIdle(now);
     this.isGloveDragging = false;
+    this.isClimbingWindow = false;
+    this.climbFinalTargetX = null;
+    this.isSideHiding = 0;
     this.wasGloveAirborne = false;
     this.tumbleOnLandingBark = false;
     this.burst = null;
@@ -673,6 +836,9 @@ export class PomEngine {
       this.dust.length === 0 &&
       this.toyZ === 0 &&
       this.callTarget === null &&
+      !this.isClimbingWindow &&
+      this.isSideHiding === 0 &&
+      Math.abs(this.currentHoverFade - this.targetHoverFade) < 0.01 &&
       this.lastStepNow >= this.toolToastUntilTs &&
       this.lastStepNow >= this.happyWoofUntilTs &&
       Math.hypot(this.velX, this.velY) < 4
@@ -795,6 +961,7 @@ export class PomEngine {
   step(dtSec: number, dtMs: number, now: number, settings: PomSettings): void {
     this.lastPetSize = settings.petSize;
     this.lastStepNow = now;
+    this.stepReminder(now, settings);
 
     if (this.prevCompanionMode !== settings.companionMode) {
       this.prevCompanionMode = settings.companionMode;
@@ -803,6 +970,9 @@ export class PomEngine {
       this.isPerched = false;
       this.isGloveDragging = false;
       this.isAirborneFall = false;
+      this.isClimbingWindow = false;
+      this.climbFinalTargetX = null;
+      this.isSideHiding = 0;
       this.poseHint = undefined;
       this.wasGloveAirborne = false;
       this.tumbleOnLandingBark = false;
@@ -819,6 +989,8 @@ export class PomEngine {
       this.stepWander(dtSec, dtMs, now, settings);
       return;
     }
+
+    this.stepHoverFade(dtSec, 1.0);
 
     const w = this.boxW;
     const h = this.boxH;
@@ -1219,17 +1391,47 @@ export class PomEngine {
       platform &&
       !this.isPerched &&
       now >= this.perchBlockUntil &&
-      Math.abs(dx) < Math.min(90, platform.width * 0.45) &&
       Math.abs(this.velY) < 1
     ) {
-      const jumpH = Math.max(28, this.petY - platTopY + 24);
-      this.velY = -clamp(Math.sqrt(2 * 1400 * jumpH), 260, 1900);
-      const tApex = Math.abs(this.velY) / 1400;
-      this.velX = clamp(dx / Math.max(0.25, tApex), -220, 220);
-      this.wanderPatrolWantPerch = false;
-      this.action = 'run';
-      this.speedScale = 1.05;
-      return;
+      const jumpH = this.petY - platTopY;
+      if (jumpH <= 260) {
+        if (Math.abs(dx) < Math.min(90, platform.width * 0.45)) {
+          const effectiveH = Math.max(28, jumpH + 24);
+          this.velY = -clamp(Math.sqrt(2 * 1400 * effectiveH), 260, 1900);
+          const tApex = Math.abs(this.velY) / 1400;
+          this.velX = clamp(dx / Math.max(0.25, tApex), -220, 220);
+          this.wanderPatrolWantPerch = false;
+          this.action = 'run';
+          this.speedScale = 1.05;
+          return;
+        }
+      } else {
+        const { side, edgeX } = this.chooseClimbEdge(platform, settings.petSize, minX, maxX);
+        const dxEdge = edgeX - this.petX;
+        if (Math.abs(dxEdge) <= 10) {
+          this.petX = edgeX;
+          this.isClimbingWindow = true;
+          this.climbSide = side;
+          this.climbTargetY = platTopY;
+          this.climbFinalTargetX = this.wanderPatrolTargetX;
+          this.wanderPatrolWantPerch = false;
+          this.wanderPatrolTargetX = null;
+          this.velX = 0;
+          this.velY = 0;
+          this.action = 'run';
+          this.speedScale = 1.15;
+          return;
+        }
+        const climbWalkSpeed = 120 * settings.followSpeed;
+        const dirSign = dxEdge >= 0 ? 1 : -1;
+        this.velX = dirSign * climbWalkSpeed;
+        this.petX = clamp(this.petX + this.velX * dtSec, minX, maxX);
+        const targetYaw = dirSign > 0 ? (25 * Math.PI) / 180 : (155 * Math.PI) / 180;
+        this.updateDirectionAntiSpin(targetYaw, dtSec, now, 10);
+        this.action = climbWalkSpeed > 175 ? 'run' : 'walk';
+        this.speedScale = clamp(climbWalkSpeed / 120, 0.82, 1.25);
+        return;
+      }
     }
 
     if (Math.abs(dx) <= 6) {
@@ -1313,6 +1515,7 @@ export class PomEngine {
     }
 
     if (this.isGloveDragging) {
+      this.stepHoverFade(dtSec, 1.0);
       const prevAction = this.action;
       const prevChewing = this.isChewingToy;
       this.isAirborneFall = false;
@@ -1326,6 +1529,100 @@ export class PomEngine {
       return;
     }
 
+    if (this.isSideHiding !== 0) {
+      this.stepHoverFade(dtSec, 1.0);
+      const prevAction = this.action;
+      const prevChewing = this.isChewingToy;
+      this.isAirborneFall = false;
+      this.isChewingToy = false;
+      this.velX = 0;
+      this.velY = 0;
+      this.petX =
+        this.isSideHiding === -1
+          ? Math.max(8, settings.petSize * 0.16)
+          : w - Math.max(8, settings.petSize * 0.16);
+      this.petY = clamp(this.petY, Math.max(28, settings.petSize * 0.45), floorY - 14);
+      if (this.active) {
+        const dyPtr = this.pointerY - (this.petY + settings.petSize * 0.14);
+        const dxInward =
+          this.isSideHiding === -1
+            ? Math.max(24, this.pointerX - this.petX)
+            : Math.min(-24, this.pointerX - this.petX);
+        this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxInward), dtSec, now, 7);
+      }
+      if (this.burst) {
+        this.action = this.burst.action;
+        this.rollDir = this.burst.rollDir;
+        this.poseHint = this.burst.poseHint;
+        this.speedScale = 1.05;
+      } else {
+        this.action = 'sit';
+        this.poseHint = 'peek';
+        this.speedScale = 1.0;
+      }
+      this.onPostActionStep(prevAction, prevChewing, now, settings);
+      this.animTimeMs += dtMs * this.speedScale;
+      this.stepDust(dtSec, now, settings);
+      return;
+    }
+
+    if (this.isClimbingWindow) {
+      this.stepHoverFade(dtSec, 1.0);
+      if (!platform || now < this.perchBlockUntil || platform.width < 48) {
+        this.isClimbingWindow = false;
+        this.climbFinalTargetX = null;
+        this.velY = 0;
+      } else {
+        const prevAction = this.action;
+        const prevChewing = this.isChewingToy;
+        const margin = Math.min(w * 0.45, Math.max(12, settings.petSize * 0.35));
+        const edgePad = Math.max(8, settings.petSize * 0.16);
+        this.petX =
+          this.climbSide === -1
+            ? clamp(platform.x - edgePad, margin, w - margin)
+            : clamp(platform.x + platform.width + edgePad, margin, w - margin);
+        this.climbTargetY = platTopY;
+        this.petY -= 210 * dtSec;
+        this.velX = 0;
+        this.velY = -210;
+        this.yawRad = this.climbSide === -1 ? 0 : Math.PI;
+        this.direction = this.climbSide === -1 ? 'e' : 'w';
+        this.isAirborneFall = false;
+        this.isChewingToy = false;
+        this.poseHint = undefined;
+        this.action = 'run';
+        this.speedScale = 1.15;
+
+        if (this.petY <= this.climbTargetY) {
+          this.petY = this.climbTargetY;
+          this.velY = 0;
+          this.isClimbingWindow = false;
+          this.isPerched = true;
+          const stepInX =
+            this.climbSide === -1
+              ? platform.x + Math.min(24, platform.width * 0.25)
+              : platform.x + platform.width - Math.min(24, platform.width * 0.25);
+          this.petX = clamp(stepInX, margin, w - margin);
+          if (this.climbFinalTargetX !== null) {
+            this.wanderPatrolTargetX = clamp(
+              this.climbFinalTargetX,
+              platform.x + 14,
+              platform.x + platform.width - 14,
+            );
+            this.climbFinalTargetX = null;
+          } else {
+            this.wanderPauseAction = 'pant';
+            this.wanderPauseUntil = now + 1800;
+          }
+        }
+
+        this.onPostActionStep(prevAction, prevChewing, now, settings);
+        this.animTimeMs += dtMs * this.speedScale;
+        this.stepDust(dtSec, now, settings);
+        return;
+      }
+    }
+
     const canLandOnPlat =
       platform !== null &&
       now >= this.perchBlockUntil &&
@@ -1336,6 +1633,7 @@ export class PomEngine {
     const isAirborne = this.petY < supportY - 0.5 || this.velY < -1;
 
     if (isAirborne) {
+      this.stepHoverFade(dtSec, 1.0);
       const prevAction = this.action;
       const prevChewing = this.isChewingToy;
       this.isChewingToy = false;
@@ -1410,22 +1708,58 @@ export class PomEngine {
     }
 
     if (this.callTarget) {
+      this.stepHoverFade(dtSec, 1.0);
       const dxCall = this.callTarget.x - this.petX;
+      const jumpH = this.petY - platTopY;
       if (
         this.callTarget.wantPerch &&
         platform !== null &&
         !this.isPerched &&
         now >= this.perchBlockUntil &&
-        Math.abs(dxCall) < Math.min(95, platform.width * 0.48) &&
         floorY - platTopY <= Math.max(270, this.boxH * 0.9)
       ) {
-        const jumpH = Math.max(28, this.petY - platTopY + 24);
-        this.velY = -clamp(Math.sqrt(2 * 1400 * jumpH), 260, 1900);
-        const tApex = Math.abs(this.velY) / 1400;
-        this.velX = clamp(dxCall / Math.max(0.25, tApex), -240, 240);
-        this.callTarget = null;
-        this.action = 'run';
-        this.speedScale = 1.15;
+        if (jumpH <= 260) {
+          if (Math.abs(dxCall) < Math.min(95, platform.width * 0.48)) {
+            const effectiveH = Math.max(28, jumpH + 24);
+            this.velY = -clamp(Math.sqrt(2 * 1400 * effectiveH), 260, 1900);
+            const tApex = Math.abs(this.velY) / 1400;
+            this.velX = clamp(dxCall / Math.max(0.25, tApex), -240, 240);
+            this.callTarget = null;
+            this.action = 'run';
+            this.speedScale = 1.15;
+          } else {
+            const dirSign = dxCall >= 0 ? 1 : -1;
+            const runSpeed = Math.max(260, 320 * settings.followSpeed);
+            this.velX = dirSign * runSpeed;
+            this.petX = clamp(this.petX + this.velX * dtSec, margin, w - margin);
+            this.updateDirectionAntiSpin(dirSign > 0 ? (25 * Math.PI) / 180 : (155 * Math.PI) / 180, dtSec, now, 14);
+            this.action = 'run';
+            this.speedScale = clamp(runSpeed / 260, 1.0, 1.45);
+          }
+        } else {
+          const { side, edgeX } = this.chooseClimbEdge(platform, settings.petSize, margin, w - margin);
+          const dxEdge = edgeX - this.petX;
+          if (Math.abs(dxEdge) <= 12) {
+            this.petX = edgeX;
+            this.isClimbingWindow = true;
+            this.climbSide = side;
+            this.climbTargetY = platTopY;
+            this.climbFinalTargetX = this.callTarget.x;
+            this.callTarget = null;
+            this.velX = 0;
+            this.velY = 0;
+            this.action = 'run';
+            this.speedScale = 1.15;
+          } else {
+            const dirSign = dxEdge >= 0 ? 1 : -1;
+            const runSpeed = Math.max(260, 320 * settings.followSpeed);
+            this.velX = dirSign * runSpeed;
+            this.petX = clamp(this.petX + this.velX * dtSec, margin, w - margin);
+            this.updateDirectionAntiSpin(dirSign > 0 ? (25 * Math.PI) / 180 : (155 * Math.PI) / 180, dtSec, now, 14);
+            this.action = 'run';
+            this.speedScale = clamp(runSpeed / 260, 1.0, 1.45);
+          }
+        }
       } else if (Math.abs(dxCall) > 8) {
         const dirSign = dxCall >= 0 ? 1 : -1;
         const runSpeed = Math.max(260, 320 * settings.followSpeed);
@@ -1454,6 +1788,7 @@ export class PomEngine {
     }
 
     if (settings.wanderTool === 'toy') {
+      this.stepHoverFade(dtSec, 1.0);
       const center = this.getVisualToyCenter(settings);
       const dxToy = center.x - this.petX;
       const dyToy = center.y - torsoY;
@@ -1467,6 +1802,7 @@ export class PomEngine {
         this.isChasing = false;
       }
 
+      const toyJumpH = this.petY - platTopY;
       if (
         settings.windowPerchEnabled &&
         platform !== null &&
@@ -1474,15 +1810,39 @@ export class PomEngine {
         now >= this.perchBlockUntil &&
         center.y <= platform.y + 10 &&
         this.isOverPlatform(center.x, platform) &&
-        Math.abs(this.petX - center.x) < 130 &&
-        floorY - platTopY <= Math.max(270, this.boxH * 0.85)
+        floorY - platTopY <= Math.max(270, this.boxH * 0.85) &&
+        (toyJumpH > 260 || Math.abs(this.petX - center.x) < 130)
       ) {
-        const jumpH = Math.max(28, this.petY - platTopY + 24);
-        this.velY = -clamp(Math.sqrt(2 * 1400 * jumpH), 260, 1900);
-        const tApex = Math.abs(this.velY) / 1400;
-        this.velX = clamp(dxToy / Math.max(0.25, tApex), -220, 220);
-        this.action = 'run';
-        this.speedScale = 1.05;
+        if (toyJumpH <= 260) {
+          const effectiveH = Math.max(28, toyJumpH + 24);
+          this.velY = -clamp(Math.sqrt(2 * 1400 * effectiveH), 260, 1900);
+          const tApex = Math.abs(this.velY) / 1400;
+          this.velX = clamp(dxToy / Math.max(0.25, tApex), -220, 220);
+          this.action = 'run';
+          this.speedScale = 1.05;
+        } else {
+          const { side, edgeX } = this.chooseClimbEdge(platform, settings.petSize, margin, w - margin);
+          const dxEdge = edgeX - this.petX;
+          if (Math.abs(dxEdge) <= 12) {
+            this.petX = edgeX;
+            this.isClimbingWindow = true;
+            this.climbSide = side;
+            this.climbTargetY = platTopY;
+            this.climbFinalTargetX = clamp(center.x, platform.x + 14, platform.x + platform.width - 14);
+            this.velX = 0;
+            this.velY = 0;
+            this.action = 'run';
+            this.speedScale = 1.15;
+          } else {
+            const dirSign = dxEdge >= 0 ? 1 : -1;
+            const runSpeed = 280 * settings.followSpeed;
+            this.velX = dirSign * runSpeed;
+            this.petX = clamp(this.petX + this.velX * dtSec, margin, w - margin);
+            this.updateDirectionAntiSpin(dirSign > 0 ? (25 * Math.PI) / 180 : (155 * Math.PI) / 180, dtSec, now, 12);
+            this.action = 'run';
+            this.speedScale = clamp(runSpeed / 260, 0.9, 1.45);
+          }
+        }
       } else if (this.isChasing && Math.abs(dxToy) > stopDist * 0.75) {
         const dirSign = dxToy >= 0 ? 1 : -1;
         const targetX = clamp(center.x - dirSign * stopDist * 0.7, margin, w - margin);
@@ -1533,6 +1893,7 @@ export class PomEngine {
         }
       }
     } else if (settings.wanderTool === 'glove') {
+      this.stepHoverFade(dtSec, 1.0);
       if (this.burst) {
         this.velX *= Math.exp(-16 * dtSec);
         this.action = this.burst.action;
@@ -1550,90 +1911,34 @@ export class PomEngine {
         }
       }
     } else {
-      // wanderTool === 'normal': 3-Ring Radar
+      // wanderTool === 'normal': Ghost-Fade / Watch / 3-Ring Flee Radar
       const dxPtr = this.pointerX - this.petX;
       const dyPtr = this.pointerY - torsoY;
       const d = this.active ? Math.hypot(dxPtr, dyPtr) : Infinity;
+      const reaction = settings.wanderCursorReaction;
 
-      if (d <= settings.wanderAvoidRadius) {
-        // Ring 1: Flee!
-        this.wanderPatrolTargetX = null;
-        this.wanderPatrolWantPerch = false;
-        this.wanderPauseUntil = 0;
-        this.wanderCalmStreak = 0;
-
-        let escapeX = this.pointerX >= this.petX ? margin : w - margin;
-        if (
-          (escapeX === margin &&
-            this.petX <= margin + 14 &&
-            this.pointerX - margin < settings.wanderAvoidRadius * 0.6) ||
-          (escapeX === w - margin &&
-            this.petX >= w - margin - 14 &&
-            w - margin - this.pointerX < settings.wanderAvoidRadius * 0.6)
-        ) {
-          escapeX = escapeX === margin ? w - margin : margin;
-        }
-
-        const dirSign = escapeX >= this.petX ? 1 : -1;
-        const fleeSpeed = Math.max(230, 290 * settings.followSpeed);
-        this.velX = dirSign * fleeSpeed;
-        this.petX = clamp(this.petX + this.velX * dtSec, margin, w - margin);
-        this.updateDirectionAntiSpin(dirSign > 0 ? 0 : Math.PI, dtSec, now, 16);
-
-        if (now >= this.wanderBarkCooldownUntil) {
-          this.wanderBarkCooldownUntil = now + 4500;
-          this.triggerBurst('bark', 340, now);
-          if (this.canPlaySpontaneousIdleSound(settings)) {
-            playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+      if (reaction === 'fade') {
+        this.stepHoverFade(dtSec, d <= settings.wanderAvoidRadius ? 0.26 : 1.0);
+        if (d <= settings.wanderAvoidRadius) {
+          // Stay calmly resting or watching so the user can read/click straight through
+          this.wanderPatrolTargetX = null;
+          this.wanderPatrolWantPerch = false;
+          this.velX *= Math.exp(-16 * dtSec);
+          if (Math.abs(this.velX) < 1) this.velX = 0;
+          if (this.burst) {
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else if (prevAction === 'sleep' || prevAction === 'lieDown') {
+            this.action = prevAction;
+            this.speedScale = 1.0;
+          } else {
+            this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 7);
+            this.action = 'sit';
+            this.speedScale = 1.0;
           }
-        }
-
-        if (this.burst) {
-          this.action = this.burst.action;
-          this.rollDir = this.burst.rollDir;
-          this.poseHint = this.burst.poseHint;
-          this.speedScale = 1.05;
-        } else {
-          this.action = 'run';
-          this.speedScale = clamp(fleeSpeed / 260, 1.0, 1.45);
-        }
-      } else if (d <= settings.wanderAvoidRadius * 1.45) {
-        // Ring 2: Alert (perked pant/stretch facing pointer)
-        this.wanderPatrolTargetX = null;
-        this.wanderPatrolWantPerch = false;
-        this.wanderPauseUntil = 0;
-        this.velX *= Math.exp(-16 * dtSec);
-        if (Math.abs(this.velX) < 1) this.velX = 0;
-        this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 12);
-        if (this.burst) {
-          this.action = this.burst.action;
-          this.rollDir = this.burst.rollDir;
-          this.poseHint = this.burst.poseHint;
-          this.speedScale = 1.05;
-        } else {
-          this.action = 'pant';
-          this.speedScale = 1.1;
-        }
-      } else if (d <= 280) {
-        // Ring 3: Awareness (sit facing pointer)
-        this.wanderPatrolTargetX = null;
-        this.wanderPatrolWantPerch = false;
-        this.wanderPauseUntil = 0;
-        this.velX *= Math.exp(-16 * dtSec);
-        if (Math.abs(this.velX) < 1) this.velX = 0;
-        this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 9);
-        if (this.burst) {
-          this.action = this.burst.action;
-          this.rollDir = this.burst.rollDir;
-          this.poseHint = this.burst.poseHint;
-          this.speedScale = 1.05;
-        } else {
-          this.action = 'sit';
-          this.speedScale = 1.0;
-        }
-      } else {
-        // Ring 4: Calm Patrol & Perch
-        if (this.burst) {
+        } else if (this.burst) {
           this.velX *= Math.exp(-16 * dtSec);
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
@@ -1641,6 +1946,124 @@ export class PomEngine {
           this.speedScale = 1.05;
         } else {
           this.stepCalmPatrol(dtSec, now, settings, platform, platTopY, floorY);
+        }
+      } else if (reaction === 'watch') {
+        this.stepHoverFade(dtSec, 1.0);
+        if (d <= Math.max(220, settings.wanderAvoidRadius * 1.5)) {
+          this.wanderPatrolTargetX = null;
+          this.wanderPatrolWantPerch = false;
+          this.wanderPauseUntil = 0;
+          this.velX *= Math.exp(-16 * dtSec);
+          if (Math.abs(this.velX) < 1) this.velX = 0;
+          this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 9);
+          if (this.burst) {
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else {
+            this.action = 'sit';
+            this.speedScale = 1.0;
+          }
+        } else if (this.burst) {
+          this.velX *= Math.exp(-16 * dtSec);
+          this.action = this.burst.action;
+          this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
+          this.speedScale = 1.05;
+        } else {
+          this.stepCalmPatrol(dtSec, now, settings, platform, platTopY, floorY);
+        }
+      } else {
+        // reaction === 'flee': 3-Ring Radar
+        this.stepHoverFade(dtSec, 1.0);
+        if (d <= settings.wanderAvoidRadius) {
+          // Ring 1: Flee!
+          this.wanderPatrolTargetX = null;
+          this.wanderPatrolWantPerch = false;
+          this.wanderPauseUntil = 0;
+          this.wanderCalmStreak = 0;
+
+          let escapeX = this.pointerX >= this.petX ? margin : w - margin;
+          if (
+            (escapeX === margin &&
+              this.petX <= margin + 14 &&
+              this.pointerX - margin < settings.wanderAvoidRadius * 0.6) ||
+            (escapeX === w - margin &&
+              this.petX >= w - margin - 14 &&
+              w - margin - this.pointerX < settings.wanderAvoidRadius * 0.6)
+          ) {
+            escapeX = escapeX === margin ? w - margin : margin;
+          }
+
+          const dirSign = escapeX >= this.petX ? 1 : -1;
+          const fleeSpeed = Math.max(230, 290 * settings.followSpeed);
+          this.velX = dirSign * fleeSpeed;
+          this.petX = clamp(this.petX + this.velX * dtSec, margin, w - margin);
+          this.updateDirectionAntiSpin(dirSign > 0 ? 0 : Math.PI, dtSec, now, 16);
+
+          if (now >= this.wanderBarkCooldownUntil) {
+            this.wanderBarkCooldownUntil = now + 4500;
+            this.triggerBurst('bark', 340, now);
+            if (this.canPlaySpontaneousIdleSound(settings)) {
+              playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
+            }
+          }
+
+          if (this.burst) {
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else {
+            this.action = 'run';
+            this.speedScale = clamp(fleeSpeed / 260, 1.0, 1.45);
+          }
+        } else if (d <= settings.wanderAvoidRadius * 1.45) {
+          // Ring 2: Alert (perked pant/stretch facing pointer)
+          this.wanderPatrolTargetX = null;
+          this.wanderPatrolWantPerch = false;
+          this.wanderPauseUntil = 0;
+          this.velX *= Math.exp(-16 * dtSec);
+          if (Math.abs(this.velX) < 1) this.velX = 0;
+          this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 12);
+          if (this.burst) {
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else {
+            this.action = 'pant';
+            this.speedScale = 1.1;
+          }
+        } else if (d <= 280) {
+          // Ring 3: Awareness (sit facing pointer)
+          this.wanderPatrolTargetX = null;
+          this.wanderPatrolWantPerch = false;
+          this.wanderPauseUntil = 0;
+          this.velX *= Math.exp(-16 * dtSec);
+          if (Math.abs(this.velX) < 1) this.velX = 0;
+          this.updateDirectionAntiSpin(Math.atan2(dyPtr, dxPtr), dtSec, now, 9);
+          if (this.burst) {
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else {
+            this.action = 'sit';
+            this.speedScale = 1.0;
+          }
+        } else {
+          // Ring 4: Calm Patrol & Perch
+          if (this.burst) {
+            this.velX *= Math.exp(-16 * dtSec);
+            this.action = this.burst.action;
+            this.rollDir = this.burst.rollDir;
+            this.poseHint = this.burst.poseHint;
+            this.speedScale = 1.05;
+          } else {
+            this.stepCalmPatrol(dtSec, now, settings, platform, platTopY, floorY);
+          }
         }
       }
     }
@@ -1676,10 +2099,12 @@ export class PomEngine {
     fxCtx.clearRect(0, 0, this.boxW, this.boxH);
     const checkDark = isDarkAtPoint ?? ((x: number) => x > this.boxW * 0.5);
 
+    const effectiveOpacity = this.getEffectiveOpacity(settings.opacity);
+
     // 1. Micro Dust Puffs
     for (const p of this.dust) {
       const t = p.age / p.life;
-      const alpha = (1 - t) * (1 - t) * 0.55 * settings.opacity;
+      const alpha = (1 - t) * (1 - t) * 0.55 * effectiveOpacity;
       const onDark = checkDark(p.x, p.y);
       fxCtx.beginPath();
       fxCtx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
@@ -1860,7 +2285,7 @@ export class PomEngine {
         fxCtx.textBaseline = 'middle';
         for (let i = 0; i < 3; i++) {
           const t = ((this.animTimeMs * 0.00055 + i * 0.33) % 1 + 1) % 1;
-          const alpha = Math.sin(t * Math.PI) * settings.opacity;
+          const alpha = Math.sin(t * Math.PI) * effectiveOpacity;
           if (alpha <= 0.03) continue;
           const fSize = Math.max(8, Math.round(baseFont * scales[i]));
           const margin = Math.max(10, Math.round(fSize * 0.65));
@@ -1911,7 +2336,7 @@ export class PomEngine {
         const elapsed = Math.max(0, this.animTimeMs - startMs);
         const t = (elapsed % 660) / 660;
         const alpha =
-          (t < 0.14 ? t / 0.14 : t > 0.7 ? (1 - t) / 0.3 : 1) * settings.opacity;
+          (t < 0.14 ? t / 0.14 : t > 0.7 ? (1 - t) / 0.3 : 1) * effectiveOpacity;
 
         if (alpha > 0.03) {
           const text =
@@ -1945,17 +2370,17 @@ export class PomEngine {
       }
     }
 
-    // 4. Crisp 1.4s floating tool-switch toast badge above the dog
+    // 4. Crisp floating tool-switch / reminder toast badge above the dog
     const toastNow = this.lastStepNow || performance.now();
     if (toastNow < this.toolToastUntilTs && this.toolToastText) {
-      const totalMs = 1400;
+      const totalMs = Math.max(400, this.toolToastDurationMs);
       const elapsed = Math.max(0, toastNow - this.toolToastStartTs);
-      const p = clamp(elapsed / totalMs, 0, 1);
-      const fadeIn = p < 0.1 ? p / 0.1 : 1;
-      const fadeOut = p > 0.78 ? (1 - p) / 0.22 : 1;
-      const alpha = fadeIn * fadeOut * settings.opacity;
+      const remaining = Math.max(0, this.toolToastUntilTs - toastNow);
+      const fadeIn = elapsed < 160 ? elapsed / 160 : 1;
+      const fadeOut = remaining < 320 ? remaining / 320 : 1;
+      const alpha = clamp(fadeIn * fadeOut, 0, 1) * settings.opacity;
       if (alpha > 0.03) {
-        const rise = Math.min(1, elapsed / 220) * 6;
+        const rise = Math.min(1, elapsed / Math.min(220, totalMs)) * 6;
         fxCtx.save();
         fxCtx.globalAlpha = alpha;
         fxCtx.font = `700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
@@ -2001,7 +2426,6 @@ export class PomEngine {
 
     const sz = settings.petSize;
     petCtx.save();
-    petCtx.globalAlpha = settings.opacity;
 
     if (settings.cursorMode === 'smooth3d') {
       const cyc = ACTION_CYCLE_MS[this.action];
@@ -2010,6 +2434,11 @@ export class PomEngine {
         phase = (1 - phase) % 1;
       }
       const pose = sampleBonePose(this.action, phase);
+      if (this.isClimbingWindow) {
+        petCtx.translate(sz * 0.5, sz * 0.5);
+        petCtx.rotate((this.climbSide === -1 ? -1 : 1) * Math.PI * 0.40);
+        petCtx.translate(-sz * 0.5, -sz * 0.5);
+      }
       renderBonePlusPomeranian(petCtx, {
         pose,
         config: ENGINE_BONE_CONFIG,
@@ -2032,6 +2461,7 @@ export class PomEngine {
         isChewingToy: this.isChewingToy,
         yawRad: this.yawRad,
         poseHint: this.poseHint,
+        climbSide: this.isClimbingWindow ? this.climbSide : undefined,
       });
     }
 

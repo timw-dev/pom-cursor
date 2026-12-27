@@ -25,6 +25,8 @@ export interface SpriteRenderOptions {
   yawRad?: number;
   /** Phase 4 pose override hint (carried / fall / peek / petHappy) */
   poseHint?: SpritePoseHint;
+  /** Vertical window-edge climbing side (-1 left wall, 1 right wall) */
+  climbSide?: -1 | 1;
 }
 
 export type SpriteRenderParams = SpriteRenderOptions;
@@ -211,6 +213,7 @@ export function renderSpritePomeranian(
     isChewingToy = false,
     yawRad,
     poseHint,
+    climbSide,
   } = opts;
 
   ctx.save();
@@ -288,29 +291,34 @@ export function renderSpritePomeranian(
     tiltRad = (mirror ? -1 : 1) * Math.sin(phase * Math.PI * 4) * 0.03;
     shadowScale = 0.88;
   } else if (action === 'run' || action === 'walk') {
-    const isWalk = action === 'walk';
+    const isWalk = action === 'walk' && climbSide === undefined;
     const cycleMs = isWalk ? 727 : 381;
     const phase = (((tEff % cycleMs) + cycleMs) % cycleMs) / cycleMs;
     const stepIdx = Math.min(3, Math.floor(phase * 4));
     const frameNum = PING_PONG_FRAMES[stepIdx];
     const { canon, mirror: dirMirror } = CANONICAL_MAP[activeDir];
     spriteKey = `run_${canon}_${frameNum}`;
-    mirror = dirMirror;
+    mirror = climbSide !== undefined ? climbSide === 1 : dirMirror;
     applyDirCompensation = true;
 
     const ang = phase * Math.PI * 2;
     const hop = Math.abs(Math.sin(ang));
-    bounceY = -hop * sizePx * (isWalk ? 0.020 : 0.045);
+    bounceY = climbSide !== undefined ? 0 : -hop * sizePx * (isWalk ? 0.020 : 0.045);
     // Strict uniform scale (no horizontal flattening)
     const pulse = 1 + Math.cos(ang * 2) * (isWalk ? 0.008 : 0.015);
     scaleX = pulse;
     scaleY = pulse;
-    shadowScale = 1 - hop * (isWalk ? 0.10 : 0.22);
+    shadowScale = climbSide !== undefined ? 0 : 1 - hop * (isWalk ? 0.10 : 0.22);
 
-    let tiltSign = 0;
-    if (activeDir === 'e' || activeDir === 'se' || activeDir === 'ne') tiltSign = 1;
-    else if (activeDir === 'w' || activeDir === 'sw' || activeDir === 'nw') tiltSign = -1;
-    tiltRad = tiltSign * Math.sin(ang * 2) * ((isWalk ? 1.4 : 2.8) * Math.PI) / 180;
+    if (climbSide !== undefined) {
+      const baseTilt = (climbSide === -1 ? -1 : 1) * Math.PI * 0.40;
+      tiltRad = baseTilt + Math.sin(ang * 2) * 0.055;
+    } else {
+      let tiltSign = 0;
+      if (activeDir === 'e' || activeDir === 'se' || activeDir === 'ne') tiltSign = 1;
+      else if (activeDir === 'w' || activeDir === 'sw' || activeDir === 'nw') tiltSign = -1;
+      tiltRad = tiltSign * Math.sin(ang * 2) * ((isWalk ? 1.4 : 2.8) * Math.PI) / 180;
+    }
   } else if (action === 'loading' || action === 'spin') {
     const isSpin = action === 'spin';
     const spinCycle = isSpin ? 620 : 1150;

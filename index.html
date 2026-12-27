@@ -88,9 +88,18 @@
                 </div>
               </div>
 
-              <div class="slider-row">
+              <div id="wander-reaction-row" class="wander-tool-row">
+                <span id="txt-wander-reaction" class="row-label">Khi chuột chạm gần</span>
+                <div id="seg-wander-reaction" class="segmented seg-full" role="group" aria-label="Near Cursor Behavior">
+                  <button type="button" id="btn-react-fade" class="seg-btn is-active" data-wander-reaction="fade">Mờ xuyên thấu</button>
+                  <button type="button" id="btn-react-flee" class="seg-btn" data-wander-reaction="flee">Chạy né đi</button>
+                  <button type="button" id="btn-react-watch" class="seg-btn" data-wander-reaction="watch">Ngồi nhìn theo</button>
+                </div>
+              </div>
+
+              <div id="row-wander-avoid" class="slider-row">
                 <div class="slider-head">
-                  <label id="txt-wander-avoid" class="row-label" for="rng-wander-avoid">Khoảng cách né chuột</label>
+                  <label id="txt-wander-avoid" class="row-label" for="rng-wander-avoid">Khoảng cách mờ / né</label>
                   <span id="val-wander-avoid" class="val-pill tabular-nums">110 px</span>
                 </div>
                 <input id="rng-wander-avoid" class="range-input" type="range" min="60" max="200" step="5" value="110" />
@@ -193,6 +202,22 @@
                 <span class="switch-track"></span>
               </span>
             </label>
+
+            <label class="setting-row toggle-row" for="chk-reminder">
+              <span id="txt-reminder" class="row-label">Nhắc nghỉ ngơi &amp; uống nước</span>
+              <span class="switch">
+                <input id="chk-reminder" type="checkbox" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+
+            <div id="row-reminder-interval" class="slider-row" hidden>
+              <div class="slider-head">
+                <label id="txt-reminder-interval" class="row-label" for="rng-reminder-min">Chu kỳ nhắc</label>
+                <span id="val-reminder-min" class="val-pill tabular-nums">45 phút</span>
+              </div>
+              <input id="rng-reminder-min" class="range-input" type="range" min="15" max="120" step="5" value="45" />
+            </div>
 
             <label class="setting-row toggle-row" for="chk-sound">
               <span id="txt-sound" class="row-label">Tiếng sủa nhẹ</span>
@@ -380,6 +405,18 @@
           </div>
         </div>
       </section>
+    </div>
+
+    <!-- On-Pet Right-Click Context Menu -->
+    <div id="pet-context-menu" class="pet-context-menu" role="menu" hidden>
+      <button type="button" id="ctx-pet" class="ctx-item" role="menuitem">Vuốt ve ♥</button>
+      <button type="button" id="ctx-bark" class="ctx-item" role="menuitem">Sủa (Woof!)</button>
+      <div class="ctx-sep" role="separator"></div>
+      <button type="button" id="ctx-cycle-tool" class="ctx-item" role="menuitem">Đổi dụng cụ</button>
+      <button type="button" id="ctx-switch-mode" class="ctx-item" role="menuitem">Đổi chế độ (Đuổi trỏ ↔ Tự chơi)</button>
+      <div class="ctx-sep" role="separator"></div>
+      <button type="button" id="ctx-settings" class="ctx-item" role="menuitem">Mở Cài đặt</button>
+      <button type="button" id="ctx-hide" class="ctx-item ctx-item-danger" role="menuitem">Ẩn tạm</button>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

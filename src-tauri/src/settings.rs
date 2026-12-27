@@ -32,6 +32,18 @@ fn default_window_perch_enabled() -> bool {
     true
 }
 
+fn default_wander_cursor_reaction() -> String {
+    "fade".to_string()
+}
+
+fn default_reminder_enabled() -> bool {
+    false
+}
+
+fn default_reminder_interval_min() -> u32 {
+    45
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -73,6 +85,12 @@ pub struct AppSettings {
     pub wander_avoid_radius: f64,
     #[serde(default = "default_window_perch_enabled")]
     pub window_perch_enabled: bool,
+    #[serde(default = "default_wander_cursor_reaction")]
+    pub wander_cursor_reaction: String,
+    #[serde(default = "default_reminder_enabled")]
+    pub reminder_enabled: bool,
+    #[serde(default = "default_reminder_interval_min")]
+    pub reminder_interval_min: u32,
 }
 
 impl Default for AppSettings {
@@ -105,6 +123,9 @@ impl Default for AppSettings {
             wander_tool: default_wander_tool(),
             wander_avoid_radius: default_wander_avoid_radius(),
             window_perch_enabled: default_window_perch_enabled(),
+            wander_cursor_reaction: default_wander_cursor_reaction(),
+            reminder_enabled: default_reminder_enabled(),
+            reminder_interval_min: default_reminder_interval_min(),
         }
     }
 }
@@ -192,6 +213,15 @@ pub fn sanitize_settings(settings: &mut AppSettings) {
     } else {
         settings.wander_avoid_radius = settings.wander_avoid_radius.clamp(60.0, 200.0);
     }
+
+    if !matches!(
+        settings.wander_cursor_reaction.as_str(),
+        "fade" | "flee" | "watch"
+    ) {
+        settings.wander_cursor_reaction = default_wander_cursor_reaction();
+    }
+
+    settings.reminder_interval_min = settings.reminder_interval_min.clamp(15, 120);
 }
 
 fn settings_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -334,6 +364,9 @@ mod tests {
         assert_eq!(parsed.wander_tool, "normal");
         assert_eq!(parsed.wander_avoid_radius, 110.0);
         assert!(parsed.window_perch_enabled);
+        assert_eq!(parsed.wander_cursor_reaction, "fade");
+        assert!(!parsed.reminder_enabled);
+        assert_eq!(parsed.reminder_interval_min, 45);
     }
 
     #[test]
@@ -593,5 +626,65 @@ mod tests {
         };
         sanitize_settings(&mut capped);
         assert_eq!(capped.custom_sprites.len(), 40);
+    }
+
+    #[test]
+    fn sanitize_wander_cursor_reaction_and_reminder_fields() {
+        let json = r#"{
+            "wanderCursorReaction": "watch",
+            "reminderEnabled": true,
+            "reminderIntervalMin": 60
+        }"#;
+        let mut parsed: AppSettings = serde_json::from_str(json).expect("deserialize reminder json");
+        sanitize_settings(&mut parsed);
+        assert_eq!(parsed.wander_cursor_reaction, "watch");
+        assert!(parsed.reminder_enabled);
+        assert_eq!(parsed.reminder_interval_min, 60);
+
+        for reaction in ["fade", "flee", "watch"] {
+            let mut s = AppSettings {
+                wander_cursor_reaction: reaction.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_cursor_reaction, reaction);
+        }
+
+        for invalid in ["", "ignore", "spin", "hide"] {
+            let mut s = AppSettings {
+                wander_cursor_reaction: invalid.to_string(),
+                ..Default::default()
+            };
+            sanitize_settings(&mut s);
+            assert_eq!(s.wander_cursor_reaction, "fade");
+        }
+
+        let mut low = AppSettings {
+            reminder_interval_min: 1,
+            ..Default::default()
+        };
+        sanitize_settings(&mut low);
+        assert_eq!(low.reminder_interval_min, 15);
+
+        let mut high = AppSettings {
+            reminder_interval_min: 999,
+            ..Default::default()
+        };
+        sanitize_settings(&mut high);
+        assert_eq!(high.reminder_interval_min, 120);
+
+        let mut mid = AppSettings {
+            reminder_interval_min: 15,
+            ..Default::default()
+        };
+        sanitize_settings(&mut mid);
+        assert_eq!(mid.reminder_interval_min, 15);
+
+        let mut max_ok = AppSettings {
+            reminder_interval_min: 120,
+            ..Default::default()
+        };
+        sanitize_settings(&mut max_ok);
+        assert_eq!(max_ok.reminder_interval_min, 120);
     }
 }

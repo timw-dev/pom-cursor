@@ -16,6 +16,7 @@ import type {
   IdleBehavior,
   PomSettings,
   PointerMode,
+  WanderCursorReaction,
   WanderTool,
 } from './pom/settings';
 import {
@@ -212,11 +213,29 @@ async function initOverlayMode(): Promise<void> {
 
   const fxCanvas = document.getElementById('overlay-fx') as HTMLCanvasElement;
   const petCanvas = document.getElementById('overlay-pet') as HTMLCanvasElement;
+  const petContextMenu = document.getElementById('pet-context-menu') as HTMLDivElement;
+  const ctxPetBtn = document.getElementById('ctx-pet') as HTMLButtonElement;
+  const ctxBarkBtn = document.getElementById('ctx-bark') as HTMLButtonElement;
+  const ctxCycleToolBtn = document.getElementById('ctx-cycle-tool') as HTMLButtonElement;
+  const ctxSwitchModeBtn = document.getElementById('ctx-switch-mode') as HTMLButtonElement;
+  const ctxSettingsBtn = document.getElementById('ctx-settings') as HTMLButtonElement;
+  const ctxHideBtn = document.getElementById('ctx-hide') as HTMLButtonElement;
 
   settings = await loadSettings();
   setCustomSound(settings.customSoundDataUrl);
   setCustomSprites(settings.customSprites);
   preloadSprites();
+
+  function syncContextMenuLabels(): void {
+    const t = UI_STRINGS[settings.lang];
+    ctxPetBtn.textContent = t.ctxPet;
+    ctxBarkBtn.textContent = t.ctxBark;
+    ctxCycleToolBtn.textContent = t.ctxCycleTool;
+    ctxSwitchModeBtn.textContent = t.ctxSwitchMode;
+    ctxSettingsBtn.textContent = t.ctxSettings;
+    ctxHideBtn.textContent = t.ctxHide;
+  }
+  syncContextMenuLabels();
 
   const engine = new PomEngine(window.innerWidth, window.innerHeight, true);
   engine.setIdleAudioEnabled(true);
@@ -282,12 +301,98 @@ async function initOverlayMode(): Promise<void> {
   let gloveDownPos = { x: 0, y: 0 };
 
   function syncOverlayInteractive(next: boolean): void {
-    if (next === overlayInteractive) return;
-    overlayInteractive = next;
+    const effective = !petContextMenu.hidden ? true : next;
+    if (effective === overlayInteractive) return;
+    overlayInteractive = effective;
     if (isTauri()) {
-      void invoke('set_overlay_interactive', { interactive: next }).catch(() => {});
+      void invoke('set_overlay_interactive', { interactive: effective }).catch(() => {});
     }
   }
+
+  function openPetContextMenu(clientX: number, clientY: number): void {
+    syncContextMenuLabels();
+    petContextMenu.hidden = false;
+    const rect = petContextMenu.getBoundingClientRect();
+    const menuW = rect.width || 214;
+    const menuH = rect.height || 210;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, clientX));
+    const top = Math.max(8, Math.min(window.innerHeight - menuH - 8, clientY));
+    petContextMenu.style.left = `${left}px`;
+    petContextMenu.style.top = `${top}px`;
+    syncOverlayInteractive(true);
+  }
+
+  function closePetContextMenu(): void {
+    if (petContextMenu.hidden) return;
+    petContextMenu.hidden = true;
+    const stillHoverGlove =
+      settings.companionMode === 'wander' &&
+      settings.wanderTool === 'glove' &&
+      settings.cursorMode !== 'normal' &&
+      (isOverlayGloveDragging ||
+        engine.isPointOnPet(engine.pointerX, engine.pointerY, settings.petSize));
+    syncOverlayInteractive(stillHoverGlove);
+  }
+
+  ctxPetBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    unlockAudio();
+    engine.petWithGlove(engine.petX, engine.petY - settings.petSize * 0.12, settings);
+  });
+
+  ctxBarkBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    unlockAudio();
+    engine.triggerBark(true, settings);
+  });
+
+  ctxCycleToolBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    if (isTauri()) {
+      void invoke('cycle_wander_tool_cmd').catch(() => {});
+    } else {
+      const nextTool: WanderTool =
+        settings.wanderTool === 'normal'
+          ? 'toy'
+          : settings.wanderTool === 'toy'
+            ? 'glove'
+            : 'normal';
+      settings = clampSettings({ ...settings, companionMode: 'wander', wanderTool: nextTool });
+      void saveSettings(settings);
+      const t = UI_STRINGS[settings.lang];
+      engine.showToolToast(
+        nextTool === 'toy' ? t.toastToy : nextTool === 'glove' ? t.toastGlove : t.toastNormal,
+      );
+    }
+  });
+
+  ctxSwitchModeBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    if (isTauri()) {
+      void invoke('toggle_companion_mode_cmd').catch(() => {});
+    } else {
+      const nextMode: CompanionMode = settings.companionMode === 'wander' ? 'cursor' : 'wander';
+      settings = clampSettings({ ...settings, companionMode: nextMode });
+      void saveSettings(settings);
+    }
+  });
+
+  ctxSettingsBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    if (isTauri()) {
+      void invoke('open_settings_window').catch(() => {});
+    }
+  });
+
+  ctxHideBtn.addEventListener('click', () => {
+    closePetContextMenu();
+    if (isTauri()) {
+      void invoke('toggle_pet_cursor_cmd').catch(() => {});
+    } else {
+      settings = clampSettings({ ...settings, cursorMode: 'normal' });
+      void saveSettings(settings);
+    }
+  });
 
   if (isTauri()) {
     void listen<NativeMousePayload>('mouse-state', ({ payload }) => {
@@ -304,7 +409,10 @@ async function initOverlayMode(): Promise<void> {
         lastDisplayId = payload.displayId;
       }
 
-      if (
+      const menuOpen = !petContextMenu.hidden;
+      if (menuOpen) {
+        syncOverlayInteractive(true);
+      } else if (
         settings.companionMode === 'wander' &&
         settings.wanderTool === 'glove' &&
         settings.cursorMode !== 'normal'
@@ -315,9 +423,14 @@ async function initOverlayMode(): Promise<void> {
       }
 
       engine.onPointerMove(payload.x, payload.y);
+      const suppressGloveMenuRightClick =
+        menuOpen ||
+        (settings.companionMode === 'wander' &&
+          settings.wanderTool === 'glove' &&
+          engine.isPointOnPet(payload.x, payload.y, settings.petSize));
       if (payload.doubleClick) engine.onDoubleClick(settings);
       else if (payload.left && !prevLeft) engine.onLeftClick();
-      if (payload.right && !prevRight) engine.onRightClick();
+      if (payload.right && !prevRight && !suppressGloveMenuRightClick) engine.onRightClick();
       if (payload.middle && !prevMiddle) engine.onMiddleClick();
       if (payload.wheelDelta && Math.abs(payload.wheelDelta) > 0) {
         engine.onWheel(payload.wheelDelta);
@@ -370,7 +483,11 @@ async function initOverlayMode(): Promise<void> {
         settings = clampSettings({ ...settings, ...payload });
         setCustomSound(settings.customSoundDataUrl);
         setCustomSprites(settings.customSprites);
+        syncContextMenuLabels();
         syncNativeToyCursor();
+        if (settings.cursorMode === 'normal') {
+          closePetContextMenu();
+        }
         if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
           engine.setWanderPlatform(null, false);
         }
@@ -391,16 +508,42 @@ async function initOverlayMode(): Promise<void> {
   } else {
     // Graceful browser preview fallback when testing ?view=overlay directly
     window.addEventListener('pointermove', (e) => engine.onPointerMove(e.clientX, e.clientY));
-    window.addEventListener('click', () => engine.onLeftClick());
-    window.addEventListener('dblclick', () => engine.onDoubleClick(settings));
-    window.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      engine.onRightClick();
+    window.addEventListener('click', (e) => {
+      if (!petContextMenu.contains(e.target as Node)) engine.onLeftClick();
     });
+    window.addEventListener('dblclick', () => engine.onDoubleClick(settings));
     window.addEventListener('wheel', (e) => engine.onWheel(e.deltaY), { passive: true });
   }
 
+  window.addEventListener('contextmenu', (e) => {
+    if (
+      settings.cursorMode !== 'normal' &&
+      settings.companionMode === 'wander' &&
+      settings.wanderTool === 'glove' &&
+      engine.isPointOnPet(e.clientX, e.clientY, settings.petSize)
+    ) {
+      e.preventDefault();
+      openPetContextMenu(e.clientX, e.clientY);
+      return;
+    }
+    if (!isTauri()) {
+      e.preventDefault();
+      engine.onRightClick();
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closePetContextMenu();
+  });
+  window.addEventListener('blur', closePetContextMenu);
+
   window.addEventListener('pointerdown', (e) => {
+    if (!petContextMenu.hidden) {
+      if (!petContextMenu.contains(e.target as Node)) {
+        closePetContextMenu();
+      }
+      return;
+    }
     if (
       settings.companionMode !== 'wander' ||
       settings.wanderTool !== 'glove' ||
@@ -483,6 +626,7 @@ async function initOverlayMode(): Promise<void> {
       petCanvas.style.height = `${settings.petSize}px`;
       petCanvas.style.left = `${engine.petX}px`;
       petCanvas.style.top = `${engine.petY}px`;
+      petCanvas.style.opacity = String(engine.getEffectiveOpacity(settings.opacity));
       const petCtx = prepareHiDpiCanvas(petCanvas, settings.petSize);
       engine.renderPet(petCtx, settings, false);
     }
@@ -550,6 +694,12 @@ async function initSettingsWindow(): Promise<void> {
   const btnToolToy = document.getElementById('btn-tool-toy') as HTMLButtonElement;
   const btnToolGlove = document.getElementById('btn-tool-glove') as HTMLButtonElement;
   const wanderToolButtons = [btnToolNormal, btnToolToy, btnToolGlove];
+  const txtWanderReaction = document.getElementById('txt-wander-reaction') as HTMLSpanElement;
+  const btnReactFade = document.getElementById('btn-react-fade') as HTMLButtonElement;
+  const btnReactFlee = document.getElementById('btn-react-flee') as HTMLButtonElement;
+  const btnReactWatch = document.getElementById('btn-react-watch') as HTMLButtonElement;
+  const wanderReactionButtons = [btnReactFade, btnReactFlee, btnReactWatch];
+  const rowWanderAvoid = document.getElementById('row-wander-avoid') as HTMLDivElement;
   const txtWanderAvoid = document.getElementById('txt-wander-avoid') as HTMLLabelElement;
   const valWanderAvoid = document.getElementById('val-wander-avoid') as HTMLSpanElement;
   const rngWanderAvoid = document.getElementById('rng-wander-avoid') as HTMLInputElement;
@@ -592,6 +742,12 @@ async function initSettingsWindow(): Promise<void> {
   const chkDust = document.getElementById('chk-dust') as HTMLInputElement;
   const txtBubbles = document.getElementById('txt-bubbles') as HTMLSpanElement;
   const chkBubbles = document.getElementById('chk-bubbles') as HTMLInputElement;
+  const txtReminder = document.getElementById('txt-reminder') as HTMLSpanElement;
+  const chkReminder = document.getElementById('chk-reminder') as HTMLInputElement;
+  const rowReminderInterval = document.getElementById('row-reminder-interval') as HTMLDivElement;
+  const txtReminderInterval = document.getElementById('txt-reminder-interval') as HTMLLabelElement;
+  const valReminderMin = document.getElementById('val-reminder-min') as HTMLSpanElement;
+  const rngReminderMin = document.getElementById('rng-reminder-min') as HTMLInputElement;
   const txtSound = document.getElementById('txt-sound') as HTMLSpanElement;
   const chkSound = document.getElementById('chk-sound') as HTMLInputElement;
   const rowVolume = document.getElementById('row-volume') as HTMLDivElement;
@@ -621,6 +777,15 @@ async function initSettingsWindow(): Promise<void> {
   const btnTestB = document.getElementById('btn-test-b') as HTMLButtonElement;
   const btnTestReset = document.getElementById('btn-test-reset') as HTMLButtonElement;
   const txtClickCount = document.getElementById('txt-click-count') as HTMLSpanElement;
+
+  // On-Pet Context Menu (shared DOM element)
+  const petContextMenu = document.getElementById('pet-context-menu') as HTMLDivElement;
+  const ctxPetBtn = document.getElementById('ctx-pet') as HTMLButtonElement;
+  const ctxBarkBtn = document.getElementById('ctx-bark') as HTMLButtonElement;
+  const ctxCycleToolBtn = document.getElementById('ctx-cycle-tool') as HTMLButtonElement;
+  const ctxSwitchModeBtn = document.getElementById('ctx-switch-mode') as HTMLButtonElement;
+  const ctxSettingsBtn = document.getElementById('ctx-settings') as HTMLButtonElement;
+  const ctxHideBtn = document.getElementById('ctx-hide') as HTMLButtonElement;
 
   // Tricks Tab
   const txtTricksTitle = document.getElementById('txt-tricks-title') as HTMLHeadingElement;
@@ -884,6 +1049,17 @@ async function initSettingsWindow(): Promise<void> {
     wanderToolButtons.forEach((b) => {
       b.classList.toggle('is-active', (b.dataset.wanderTool as WanderTool) === settings.wanderTool);
     });
+    txtWanderReaction.textContent = t.wanderReactionLabel;
+    btnReactFade.textContent = t.reactFade;
+    btnReactFlee.textContent = t.reactFlee;
+    btnReactWatch.textContent = t.reactWatch;
+    wanderReactionButtons.forEach((b) => {
+      b.classList.toggle(
+        'is-active',
+        (b.dataset.wanderReaction as WanderCursorReaction) === settings.wanderCursorReaction,
+      );
+    });
+    rowWanderAvoid.hidden = settings.wanderCursorReaction === 'watch';
     txtWanderAvoid.textContent = t.wanderAvoidLabel;
     valWanderAvoid.textContent = `${settings.wanderAvoidRadius} px`;
     rngWanderAvoid.value = String(settings.wanderAvoidRadius);
@@ -939,6 +1115,12 @@ async function initSettingsWindow(): Promise<void> {
     chkDust.checked = settings.dustPuffs;
     txtBubbles.textContent = t.labelShowBubbles;
     chkBubbles.checked = settings.showBubbles;
+    txtReminder.textContent = t.reminderLabel;
+    chkReminder.checked = settings.reminderEnabled;
+    rowReminderInterval.hidden = !settings.reminderEnabled;
+    txtReminderInterval.textContent = t.reminderIntervalLabel;
+    valReminderMin.textContent = `${settings.reminderIntervalMin} ${t.reminderUnitMin}`;
+    rngReminderMin.value = String(settings.reminderIntervalMin);
     txtSound.textContent = t.labelSoundEnabled;
     chkSound.checked = settings.soundEnabled;
 
@@ -1053,6 +1235,13 @@ async function initSettingsWindow(): Promise<void> {
     btnResetYawn.textContent = t.customSoundDefault;
     btnResetYawn.hidden = !hasCustomYawn;
 
+    ctxPetBtn.textContent = t.ctxPet;
+    ctxBarkBtn.textContent = t.ctxBark;
+    ctxCycleToolBtn.textContent = t.ctxCycleTool;
+    ctxSwitchModeBtn.textContent = t.ctxSwitchMode;
+    ctxSettingsBtn.textContent = t.ctxSettings;
+    ctxHideBtn.textContent = t.ctxHide;
+
     lastPreviewRenderTs = 0;
   }
 
@@ -1138,6 +1327,15 @@ async function initSettingsWindow(): Promise<void> {
       }
     });
   });
+  wanderReactionButtons.forEach((b) => {
+    b.addEventListener('click', () => {
+      const wr = b.dataset.wanderReaction as WanderCursorReaction | undefined;
+      if (wr) {
+        settings.wanderCursorReaction = wr;
+        persistAndSync();
+      }
+    });
+  });
   rngWanderAvoid.addEventListener('input', () => {
     const val = Number(rngWanderAvoid.value);
     settings.wanderAvoidRadius = Number.isFinite(val)
@@ -1190,6 +1388,17 @@ async function initSettingsWindow(): Promise<void> {
   });
   chkBubbles.addEventListener('change', () => {
     settings.showBubbles = chkBubbles.checked;
+    persistAndSync();
+  });
+  chkReminder.addEventListener('change', () => {
+    settings.reminderEnabled = chkReminder.checked;
+    persistAndSync();
+  });
+  rngReminderMin.addEventListener('input', () => {
+    const val = Number(rngReminderMin.value);
+    settings.reminderIntervalMin = Number.isFinite(val)
+      ? Math.min(120, Math.max(15, Math.round(val)))
+      : DEFAULT_SETTINGS.reminderIntervalMin;
     persistAndSync();
   });
   chkSound.addEventListener('change', () => {
@@ -1419,13 +1628,92 @@ async function initSettingsWindow(): Promise<void> {
     previewArena.classList.remove('is-glove-hover');
     engine.onPointerLeave(settings.pointerMode);
   });
+  function openArenaContextMenu(clientX: number, clientY: number): void {
+    petContextMenu.hidden = false;
+    const rect = petContextMenu.getBoundingClientRect();
+    const menuW = rect.width || 214;
+    const menuH = rect.height || 210;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, clientX));
+    const top = Math.max(8, Math.min(window.innerHeight - menuH - 8, clientY));
+    petContextMenu.style.left = `${left}px`;
+    petContextMenu.style.top = `${top}px`;
+  }
+
+  function closeArenaContextMenu(): void {
+    petContextMenu.hidden = true;
+  }
+
+  ctxPetBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    unlockAudio();
+    const previewCfg = getPreviewSettings(settings);
+    engine.petWithGlove(engine.petX, engine.petY - previewCfg.petSize * 0.12, previewCfg);
+  });
+
+  ctxBarkBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    unlockAudio();
+    engine.triggerBark(true, settings);
+  });
+
+  ctxCycleToolBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    const nextTool: WanderTool =
+      settings.wanderTool === 'normal'
+        ? 'toy'
+        : settings.wanderTool === 'toy'
+          ? 'glove'
+          : 'normal';
+    settings.companionMode = 'wander';
+    settings.wanderTool = nextTool;
+    const t = UI_STRINGS[settings.lang];
+    engine.showToolToast(
+      nextTool === 'toy' ? t.toastToy : nextTool === 'glove' ? t.toastGlove : t.toastNormal,
+    );
+    persistAndSync();
+  });
+
+  ctxSwitchModeBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    settings.companionMode = settings.companionMode === 'wander' ? 'cursor' : 'wander';
+    persistAndSync();
+  });
+
+  ctxSettingsBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    activeTab = 'settings';
+    syncUi();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  ctxHideBtn.addEventListener('click', () => {
+    closeArenaContextMenu();
+    settings.cursorMode = 'normal';
+    persistAndSync();
+  });
+
+  window.addEventListener('pointerdown', (e) => {
+    if (!petContextMenu.hidden && !petContextMenu.contains(e.target as Node)) {
+      closeArenaContextMenu();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeArenaContextMenu();
+  });
+  window.addEventListener('blur', closeArenaContextMenu);
+
   previewArena.addEventListener('pointerdown', (e) => {
+    const r = previewArena.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const previewCfg = getPreviewSettings(settings);
+
+    if (e.button === 2 && settings.cursorMode !== 'normal' && engine.isPointOnPet(x, y, previewCfg.petSize)) {
+      return;
+    }
+
     if (settings.companionMode === 'wander') {
       if (settings.wanderTool === 'glove' && e.button === 0 && settings.cursorMode !== 'normal') {
-        const r = previewArena.getBoundingClientRect();
-        const x = e.clientX - r.left;
-        const y = e.clientY - r.top;
-        const previewCfg = getPreviewSettings(settings);
         if (engine.isPointOnPet(x, y, previewCfg.petSize)) {
           glovePointerId = e.pointerId;
           gloveDownX = x;
@@ -1461,13 +1749,21 @@ async function initSettingsWindow(): Promise<void> {
     if (!gloveMoved) {
       const r = previewArena.getBoundingClientRect();
       unlockAudio();
-      engine.petWithGlove(e.clientX - r.left, e.clientY - r.top, settings);
+      engine.petWithGlove(e.clientX - r.left, e.clientY - r.top, getPreviewSettings(settings));
     }
   }
   previewArena.addEventListener('pointerup', endArenaGlovePointer);
   previewArena.addEventListener('pointercancel', endArenaGlovePointer);
   previewArena.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (settings.cursorMode === 'normal') return;
+    const r = previewArena.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const previewCfg = getPreviewSettings(settings);
+    if (engine.isPointOnPet(x, y, previewCfg.petSize)) {
+      openArenaContextMenu(e.clientX, e.clientY);
+    }
   });
   previewArena.addEventListener('dblclick', () => {
     engine.onDoubleClick(settings);
@@ -1740,6 +2036,7 @@ async function initSettingsWindow(): Promise<void> {
           previewPet.style.top = `${engine.petY}px`;
           previewPet.style.width = `${previewCfg.petSize}px`;
           previewPet.style.height = `${previewCfg.petSize}px`;
+          previewPet.style.opacity = String(engine.getEffectiveOpacity(previewCfg.opacity));
           const petCtx = prepareHiDpiCanvas(previewPet, previewCfg.petSize);
           engine.renderPet(petCtx, previewCfg, false);
         }

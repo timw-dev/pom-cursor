@@ -317,6 +317,21 @@ fn open_settings_window(app: AppHandle) {
 }
 
 #[tauri::command]
+fn toggle_companion_mode_cmd(app: AppHandle) {
+    toggle_companion_mode(&app);
+}
+
+#[tauri::command]
+fn cycle_wander_tool_cmd(app: AppHandle) {
+    cycle_wander_tool(&app);
+}
+
+#[tauri::command]
+fn toggle_pet_cursor_cmd(app: AppHandle, state: State<SharedState>) {
+    toggle_pet_cursor(&app, &state);
+}
+
+#[tauri::command]
 fn is_native_toy_cursor_supported() -> bool {
     cfg!(windows)
 }
@@ -360,6 +375,9 @@ pub fn run() {
             load_settings,
             save_settings,
             open_settings_window,
+            toggle_companion_mode_cmd,
+            cycle_wander_tool_cmd,
+            toggle_pet_cursor_cmd,
             is_native_toy_cursor_supported,
             restore_system_cursor,
             set_overlay_interactive

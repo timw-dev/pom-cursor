@@ -4,6 +4,7 @@ import type { Lang } from './i18n';
 export type CursorMode = 'normal' | 'smooth3d' | 'illustrated';
 export type CompanionMode = 'cursor' | 'wander';
 export type WanderTool = 'normal' | 'toy' | 'glove';
+export type WanderCursorReaction = 'fade' | 'flee' | 'watch';
 export type PointerMode = 'system' | 'pet' | 'ball' | 'bone';
 export type IdleBehavior = 'playful' | 'calm' | 'awake';
 
@@ -24,8 +25,11 @@ export interface PomSettings {
   cursorMode: CursorMode;
   companionMode: CompanionMode;
   wanderTool: WanderTool;
+  wanderCursorReaction: WanderCursorReaction;
   wanderAvoidRadius: number;
   windowPerchEnabled: boolean;
+  reminderEnabled: boolean;
+  reminderIntervalMin: number;
   pointerMode: PointerMode;
   ballColor: BallColor;
   boneColor: BoneColor;
@@ -54,8 +58,11 @@ export const DEFAULT_SETTINGS: PomSettings = {
   cursorMode: 'illustrated',
   companionMode: 'cursor',
   wanderTool: 'normal',
+  wanderCursorReaction: 'fade',
   wanderAvoidRadius: 110,
   windowPerchEnabled: true,
+  reminderEnabled: false,
+  reminderIntervalMin: 45,
   pointerMode: 'bone',
   ballColor: '#C8EB4A',
   boneColor: '#FFE8A3',
@@ -163,6 +170,13 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
   if (merged.wanderTool !== 'normal' && merged.wanderTool !== 'toy' && merged.wanderTool !== 'glove') {
     merged.wanderTool = DEFAULT_SETTINGS.wanderTool;
   }
+  if (
+    merged.wanderCursorReaction !== 'fade' &&
+    merged.wanderCursorReaction !== 'flee' &&
+    merged.wanderCursorReaction !== 'watch'
+  ) {
+    merged.wanderCursorReaction = DEFAULT_SETTINGS.wanderCursorReaction;
+  }
   const rawAvoidRadius = Number(merged.wanderAvoidRadius);
   merged.wanderAvoidRadius = Number.isFinite(rawAvoidRadius)
     ? Math.min(200, Math.max(60, Math.round(rawAvoidRadius)))
@@ -171,6 +185,14 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
     typeof merged.windowPerchEnabled === 'boolean'
       ? merged.windowPerchEnabled
       : DEFAULT_SETTINGS.windowPerchEnabled;
+  merged.reminderEnabled =
+    typeof merged.reminderEnabled === 'boolean'
+      ? merged.reminderEnabled
+      : DEFAULT_SETTINGS.reminderEnabled;
+  const rawReminderMin = Number(merged.reminderIntervalMin);
+  merged.reminderIntervalMin = Number.isFinite(rawReminderMin)
+    ? Math.min(120, Math.max(15, Math.round(rawReminderMin)))
+    : DEFAULT_SETTINGS.reminderIntervalMin;
   if (
     merged.pointerMode !== 'system' &&
     merged.pointerMode !== 'pet' &&

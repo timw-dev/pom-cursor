@@ -25,9 +25,23 @@ export interface UiStrings {
   toastGlove: string;
   petHeart: string;
   petWoof: string;
+  wanderReactionLabel: string;
+  reactFade: string;
+  reactFlee: string;
+  reactWatch: string;
   wanderAvoidLabel: string;
   windowPerchLabel: string;
   sandboxHint: string;
+  reminderLabel: string;
+  reminderIntervalLabel: string;
+  reminderUnitMin: string;
+  reminderBubble: string;
+  ctxPet: string;
+  ctxBark: string;
+  ctxCycleTool: string;
+  ctxSwitchMode: string;
+  ctxSettings: string;
+  ctxHide: string;
   ptrSystem: string;
   ptrPet: string;
   ptrBall: string;
@@ -111,9 +125,23 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     toastGlove: 'Găng tay!',
     petHeart: '♥',
     petWoof: 'Woof!',
-    wanderAvoidLabel: 'Khoảng cách né chuột',
+    wanderReactionLabel: 'Khi chuột chạm gần',
+    reactFade: 'Mờ xuyên thấu',
+    reactFlee: 'Chạy né đi',
+    reactWatch: 'Ngồi nhìn theo',
+    wanderAvoidLabel: 'Khoảng cách mờ / né',
     windowPerchLabel: 'Đậu lên nóc cửa sổ',
     sandboxHint: 'Kéo hoặc lắc thanh cửa sổ giả lập để thử đậu nóc & rơi lăn; chọn Găng tay để bế cún.',
+    reminderLabel: 'Nhắc nghỉ ngơi & uống nước',
+    reminderIntervalLabel: 'Chu kỳ nhắc',
+    reminderUnitMin: 'phút',
+    reminderBubble: 'Uống nước & nghỉ mắt nhé! 💧',
+    ctxPet: 'Vuốt ve ♥',
+    ctxBark: 'Sủa (Woof!)',
+    ctxCycleTool: 'Đổi dụng cụ',
+    ctxSwitchMode: 'Đổi chế độ (Đuổi trỏ ↔ Tự chơi)',
+    ctxSettings: 'Mở Cài đặt',
+    ctxHide: 'Ẩn tạm',
     ptrSystem: 'Mũi tên thật',
     ptrPet: 'Cún làm trỏ',
     ptrBall: 'Quả bóng',
@@ -232,9 +260,23 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     toastGlove: 'Glove mode!',
     petHeart: '♥',
     petWoof: 'Woof!',
-    wanderAvoidLabel: 'Avoidance radius',
+    wanderReactionLabel: 'Near cursor behavior',
+    reactFade: 'Ghost fade',
+    reactFlee: 'Run away',
+    reactWatch: 'Just watch',
+    wanderAvoidLabel: 'Fade / flee radius',
     windowPerchLabel: 'Perch on window top',
     sandboxHint: 'Drag or shake the mock window bar to test perching & tumble; use Glove to pick up.',
+    reminderLabel: 'Break & water reminder',
+    reminderIntervalLabel: 'Reminder interval',
+    reminderUnitMin: 'min',
+    reminderBubble: 'Water & eye break! 💧',
+    ctxPet: 'Pet ♥',
+    ctxBark: 'Bark (Woof!)',
+    ctxCycleTool: 'Switch tool',
+    ctxSwitchMode: 'Switch mode (Follow ↔ Wander)',
+    ctxSettings: 'Open Settings',
+    ctxHide: 'Hide pet',
     ptrSystem: 'OS Cursor',
     ptrPet: 'Pet Cursor',
     ptrBall: 'Ball',
