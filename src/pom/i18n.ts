@@ -32,7 +32,6 @@ export interface StudioActionCopy {
 export interface UiStrings {
   appTitle: string;
   tabSettings: string;
-  tabTricks: string;
   tabCustom: string;
   secCursorStyle: string;
   secToyAndSize: string;
@@ -92,10 +91,7 @@ export interface UiStrings {
   labelSoundEnabled: string;
   labelSoundVolume: string;
   btnTestSound: string;
-  labelCustomSound: string;
-  btnChooseAudio: string;
   customSoundDefault: string;
-  btnResetCustomSoundTitle: string;
   customSoundError: string;
   previewTitle: string;
   previewHint: string;
@@ -105,11 +101,6 @@ export interface UiStrings {
   previewClicks: (n: number) => string;
   statusChewing: string;
   statusPlayingToy: string;
-  tricksTitle: string;
-  tricksHint: string;
-  btnPlay: string;
-  btnPause: string;
-  btnShowBones: string;
   actions: Record<ActionId, string>;
   customTitle: string;
   customIntro: string;
@@ -146,6 +137,9 @@ export interface UiStrings {
   soundFreqNormal: string;
   soundFreqHigh: string;
   secSquad: string;
+  squadPrimaryBadge: string;
+  btnEditPet: string;
+  btnEditPackTitle: string;
   btnAddExtraPet: string;
   squad3dHint: string;
   squadEmptyHint: string;
@@ -156,9 +150,16 @@ export interface UiStrings {
   packBarLabel: string;
   packDefaultName: string;
   btnCreatePet: string;
+  btnRenamePet: string;
   btnDeletePet: string;
+  btnOpenPackDir: string;
+  btnReloadPack: string;
+  btnUseAsPrimary: string;
   newPetPlaceholder: string;
+  renameNamePlaceholder: string;
+  renameSpeciesPlaceholder: string;
   btnConfirmCreate: string;
+  btnSave: string;
   btnCancel: string;
   promptDescLabel: string;
   promptDescDefault: string;
@@ -168,6 +169,12 @@ export interface UiStrings {
   sliceSuccessMsg: (n: number) => string;
   sliceErrorMsg: string;
   actionSoundToggleLabel: string;
+  studioRender2d: string;
+  studioRender3d: string;
+  studioShowBones: string;
+  studio3dSlotsNote: string;
+  studioReloadSuccess: string;
+  studioImportBrowserError: string;
   studioActions: Record<StudioActionId, StudioActionCopy>;
 }
 
@@ -175,8 +182,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
   vi: {
     appTitle: 'Pom Cursor',
     tabSettings: 'Cài đặt',
-    tabTricks: 'Hành động',
-    tabCustom: 'Tùy biến Pet',
+    tabCustom: 'Thú cưng',
     secCursorStyle: 'Kiểu con trỏ',
     secToyAndSize: 'Đồ chơi & Kích thước',
     secBehaviorAndSound: 'Hành vi & Âm thanh',
@@ -235,10 +241,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     labelSoundEnabled: 'Tiếng sủa nhẹ',
     labelSoundVolume: 'Âm lượng',
     btnTestSound: 'Nghe thử',
-    labelCustomSound: 'Âm thanh sủa riêng',
-    btnChooseAudio: 'Chọn file âm thanh',
     customSoundDefault: 'Mặc định',
-    btnResetCustomSoundTitle: 'Mặc định',
     customSoundError: 'File tối đa 1.5 MB (.mp3, .wav, .ogg)',
     previewTitle: 'Xem trước trực tiếp',
     previewHint: 'Di chuyển, bấm trái/phải, cuộn chuột (Lăn) hoặc lắc nhanh (Xoay)',
@@ -248,11 +251,6 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     previewClicks: (n: number) => `Đã bấm: ${n}`,
     statusChewing: 'Đang gặm xương',
     statusPlayingToy: 'Đang vờn đồ chơi',
-    tricksTitle: '16 Hành động của Cún',
-    tricksHint: 'Chọn một động tác và hướng nhìn để xem chi tiết từng góc',
-    btnPlay: '▶ Tạm dừng',
-    btnPause: '❚❚ Đang phát',
-    btnShowBones: 'Hiện khung xương',
     actions: {
       idle: 'Đứng thở',
       walk: 'Đi bộ',
@@ -271,10 +269,10 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       bark: 'Sủa vui',
       roll: 'Lộn nhào',
     },
-    customTitle: 'Tùy biến Pet',
-    customIntro: 'Chọn từng hành động để xem chuyển động trực tiếp, thay khung ảnh hoặc âm thanh riêng',
-    btnImportPack: 'Nhập .json',
-    btnExportPack: 'Xuất .json',
+    customTitle: 'Thú cưng',
+    customIntro: 'Xem mọi góc nhìn 2D/3D, tùy biến khung ảnh, âm thanh hoặc nhập/xuất gói .petpack',
+    btnImportPack: 'Nhập .petpack',
+    btnExportPack: 'Xuất .petpack',
     btnResetAllCustom: 'Khôi phục',
     btnChooseImage: 'Chọn ảnh',
     btnResetPoseTitle: 'Khôi phục mặc định',
@@ -284,7 +282,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     btnChooseFile: 'Chọn file',
     customAudioConfigured: 'Đã chọn',
     customImageError: 'Ảnh không hợp lệ hoặc quá dung lượng cho phép',
-    customPackError: 'File bộ tùy biến (.json) không hợp lệ',
+    customPackError: 'File gói thú cưng (.petpack / .json) không hợp lệ',
     customPoseLabels: {
       sit_se: 'Ngồi ngoan',
       run_e_1: 'Chạy bước 1',
@@ -345,6 +343,9 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     soundFreqNormal: 'Vừa',
     soundFreqHigh: 'Nhiều',
     secSquad: 'Đàn thú cưng',
+    squadPrimaryBadge: 'Bé chính',
+    btnEditPet: '✏️ Sửa',
+    btnEditPackTitle: 'Sửa bộ Pet này',
     btnAddExtraPet: '+ Thêm bé chơi cùng',
     squad3dHint: 'Đàn thú cưng chỉ hoạt động ở chế độ Cún 2D để giữ 60 FPS mượt mà.',
     squadEmptyHint: 'Chưa có bé phụ nào — bấm "+ Thêm bé chơi cùng" để nuôi tối đa 5 bé trên màn hình.',
@@ -354,10 +355,17 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     squadSizeLabel: 'Cỡ',
     packBarLabel: 'Bộ Pet đang sửa',
     packDefaultName: 'Pom mặc định',
-    btnCreatePet: '+ Tạo Pet mới',
-    btnDeletePet: 'Xóa Pet',
+    btnCreatePet: '+ Mới',
+    btnRenamePet: 'Đổi tên',
+    btnDeletePet: 'Xóa',
+    btnOpenPackDir: 'Mở thư mục',
+    btnReloadPack: 'Tải lại',
+    btnUseAsPrimary: 'Đặt làm Bé chính',
     newPetPlaceholder: 'Tên bé cún mới (vd: Corgi Vàng)...',
+    renameNamePlaceholder: 'Tên thú cưng mới...',
+    renameSpeciesPlaceholder: 'Mô tả ngắn cho Prompt AI...',
     btnConfirmCreate: 'Tạo',
+    btnSave: 'Lưu',
     btnCancel: 'Huỷ',
     promptDescLabel: 'Mô tả Pet cho Prompt AI',
     promptDescDefault: 'Black & Tan Pomeranian chibi dog',
@@ -367,6 +375,12 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     sliceSuccessMsg: (n: number) => `Đã cắt & làm sạch ${n} khung hình!`,
     sliceErrorMsg: 'Không thể tách nền từ ảnh gộp này. Hãy thử ảnh rõ nét trên nền sáng đồng nhất.',
     actionSoundToggleLabel: 'Phát tiếng ở hành động này',
+    studioRender2d: '2D',
+    studioRender3d: '3D',
+    studioShowBones: 'Xương 3D',
+    studio3dSlotsNote: 'Đang xem Cún 3D — khung ảnh bên dưới áp dụng cho chế độ Cún 2D.',
+    studioReloadSuccess: 'Đã tải lại ảnh & âm thanh từ thư mục.',
+    studioImportBrowserError: 'File .petpack chỉ hỗ trợ trên ứng dụng desktop; trên trình duyệt hãy dùng .json.',
     studioActions: {
       run: {
         title: 'Chạy & Đi bộ',
@@ -463,8 +477,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
   en: {
     appTitle: 'Pom Cursor',
     tabSettings: 'Settings',
-    tabTricks: 'Tricks',
-    tabCustom: 'Custom Pet',
+    tabCustom: 'Pet Studio',
     secCursorStyle: 'Cursor Style',
     secToyAndSize: 'Toy & Size',
     secBehaviorAndSound: 'Behavior & Sound',
@@ -523,10 +536,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     labelSoundEnabled: 'Soft puppy bark',
     labelSoundVolume: 'Volume',
     btnTestSound: 'Test',
-    labelCustomSound: 'Custom bark sound',
-    btnChooseAudio: 'Choose audio file',
     customSoundDefault: 'Default',
-    btnResetCustomSoundTitle: 'Reset',
     customSoundError: 'Max 1.5 MB (.mp3, .wav, .ogg)',
     previewTitle: 'Live Interactive Preview',
     previewHint: 'Move, left/right-click, scroll wheel (Roll) or shake mouse (Spin)',
@@ -536,11 +546,6 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     previewClicks: (n: number) => `Clicks: ${n}`,
     statusChewing: 'Chewing bone',
     statusPlayingToy: 'Playing with toy',
-    tricksTitle: 'All 16 Pup Tricks',
-    tricksHint: 'Pick any trick and compass direction to inspect every angle',
-    btnPlay: '▶ Paused',
-    btnPause: '❚❚ Playing',
-    btnShowBones: 'Show skeleton',
     actions: {
       idle: 'Idle',
       walk: 'Walk',
@@ -559,10 +564,10 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       bark: 'Bark',
       roll: 'Roll',
     },
-    customTitle: 'Custom Pet',
-    customIntro: 'Inspect live actions, customize animation frames, or import/export a full pack',
-    btnImportPack: 'Import .json',
-    btnExportPack: 'Export .json',
+    customTitle: 'Pet Studio',
+    customIntro: 'Inspect 2D/3D poses at all angles, customize frames & audio, or import/export .petpack files',
+    btnImportPack: 'Import .petpack',
+    btnExportPack: 'Export .petpack',
     btnResetAllCustom: 'Reset All',
     btnChooseImage: 'Choose image',
     btnResetPoseTitle: 'Reset to default',
@@ -572,7 +577,7 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     btnChooseFile: 'Choose file',
     customAudioConfigured: 'Custom',
     customImageError: 'Invalid image or file exceeds size limit',
-    customPackError: 'Invalid custom pack (.json) file',
+    customPackError: 'Invalid pet pack (.petpack / .json) file',
     customPoseLabels: {
       sit_se: 'Sitting',
       run_e_1: 'Run Step 1',
@@ -633,6 +638,9 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     soundFreqNormal: 'Normal',
     soundFreqHigh: 'High',
     secSquad: 'Pet Squad',
+    squadPrimaryBadge: 'Main Pup',
+    btnEditPet: '✏️ Edit',
+    btnEditPackTitle: 'Edit this pet pack',
     btnAddExtraPet: '+ Add companion pup',
     squad3dHint: 'Pet Squad runs in 2D Pup mode to keep animations at a smooth 60 FPS.',
     squadEmptyHint: 'No extra pups yet — click "+ Add companion pup" to run up to 5 pets on screen.',
@@ -640,12 +648,19 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     squadModeCursor: 'Chase',
     squadPackLabel: 'Pet Pack',
     squadSizeLabel: 'Size',
-    packBarLabel: 'Active Pet Pack',
+    packBarLabel: 'Editing Pet Pack',
     packDefaultName: 'Default Pom',
-    btnCreatePet: '+ New Pet',
-    btnDeletePet: 'Delete Pet',
+    btnCreatePet: '+ New',
+    btnRenamePet: 'Rename',
+    btnDeletePet: 'Delete',
+    btnOpenPackDir: 'Open Folder',
+    btnReloadPack: 'Reload',
+    btnUseAsPrimary: 'Set as Main',
     newPetPlaceholder: 'New pet name (e.g. Golden Corgi)...',
+    renameNamePlaceholder: 'New pet name...',
+    renameSpeciesPlaceholder: 'Short AI Prompt description...',
     btnConfirmCreate: 'Create',
+    btnSave: 'Save',
     btnCancel: 'Cancel',
     promptDescLabel: 'Pet description for AI Prompt',
     promptDescDefault: 'Black & Tan Pomeranian chibi dog',
@@ -655,6 +670,12 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
     sliceSuccessMsg: (n: number) => `Sliced & cleaned ${n} frames!`,
     sliceErrorMsg: 'Could not clean this sprite sheet. Try a clear sheet on a solid light background.',
     actionSoundToggleLabel: 'Play sound on this action',
+    studioRender2d: '2D',
+    studioRender3d: '3D',
+    studioShowBones: '3D Bones',
+    studio3dSlotsNote: 'Previewing 3D Pup — image frame slots below apply to 2D Pup mode.',
+    studioReloadSuccess: 'Reloaded sprites & sounds from folder.',
+    studioImportBrowserError: '.petpack binary import is only available in the desktop app; use .json in browser.',
     studioActions: {
       run: {
         title: 'Run & Walk',

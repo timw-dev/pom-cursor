@@ -7,6 +7,7 @@ import { setPetPackSprites } from './spriteRenderer';
 export interface PetPackMeta {
   id: string;
   name: string;
+  species?: string;
   isBuiltin?: boolean;
 }
 
@@ -21,6 +22,7 @@ export interface PetPackAssets {
 interface LocalPackEntry {
   id: string;
   name: string;
+  species?: string;
   assets: PetPackAssets;
 }
 
@@ -128,7 +130,9 @@ export function applyPackAssetsToRuntime(petId: string, assets: PetPackAssets): 
 }
 
 export async function listPetPacks(builtinLabel = 'Pom mặc định'): Promise<PetPackMeta[]> {
-  const packs: PetPackMeta[] = [{ id: BUILTIN_PET_ID, name: builtinLabel, isBuiltin: true }];
+  const packs: PetPackMeta[] = [
+    { id: BUILTIN_PET_ID, name: builtinLabel, species: 'dog', isBuiltin: true },
+  ];
   const seen = new Set<string>([BUILTIN_PET_ID]);
 
   if (isTauri()) {
@@ -146,6 +150,7 @@ export async function listPetPacks(builtinLabel = 'Pom mặc định'): Promise<
             const rec = item as {
               id?: unknown;
               name?: unknown;
+              species?: unknown;
               builtin?: unknown;
               isBuiltin?: unknown;
             };
@@ -156,6 +161,10 @@ export async function listPetPacks(builtinLabel = 'Pom mặc định'): Promise<
                 packs.push({
                   id,
                   name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : id,
+                  species:
+                    typeof rec.species === 'string' && rec.species.trim()
+                      ? rec.species.trim()
+                      : undefined,
                   isBuiltin: Boolean(rec.builtin ?? rec.isBuiltin),
                 });
               }
@@ -177,12 +186,37 @@ export async function listPetPacks(builtinLabel = 'Pom mặc định'): Promise<
       packs.push({
         id,
         name: entry.name?.trim() || id,
+        species: entry.species?.trim() || undefined,
         isBuiltin: false,
       });
     }
   }
 
   return packs;
+}
+
+function normalizePackMeta(raw: unknown, fallbackId = BUILTIN_PET_ID, fallbackName = 'New Pet'): PetPackMeta {
+  if (!raw || typeof raw !== 'object') {
+    return { id: sanitizePackId(fallbackId), name: fallbackName, isBuiltin: false };
+  }
+  const rec = raw as {
+    id?: unknown;
+    name?: unknown;
+    species?: unknown;
+    builtin?: unknown;
+    isBuiltin?: unknown;
+  };
+  const id = typeof rec.id === 'string' ? sanitizePackId(rec.id) : sanitizePackId(fallbackId);
+  const name =
+    typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : fallbackName;
+  const species =
+    typeof rec.species === 'string' && rec.species.trim() ? rec.species.trim() : undefined;
+  return {
+    id,
+    name,
+    species,
+    isBuiltin: Boolean(rec.builtin ?? rec.isBuiltin) || id === BUILTIN_PET_ID,
+  };
 }
 
 export async function createPetPack(name: string, species = 'dog'): Promise<PetPackMeta> {
@@ -217,11 +251,101 @@ export async function createPetPack(name: string, species = 'dog'): Promise<PetP
   if (!createdInBackend) {
     const store = readLocalStore();
     if (!store[id]) {
-      store[id] = { id, name: trimmed, assets: emptyAssets() };
+      store[id] = { id, name: trimmed, species, assets: emptyAssets() };
       writeLocalStore(store);
     }
   }
-  return { id, name: trimmed, isBuiltin: false };
+  return { id, name: trimmed, species, isBuiltin: false };
+}
+
+export async function renamePetPack(
+  petId: string,
+  name: string,
+  species: string,
+): Promise<PetPackMeta> {
+  const id = sanitizePackId(petId);
+  const cleanName = name.trim().slice(0, 60) || 'Custom Pet';
+  const cleanSpecies = species.trim().slice(0, 120) || 'custom';
+
+  if (isTauri()) {
+    const res = await invoke<unknown>('rename_pet_pack', {
+      petId: id,
+      name: cleanName,
+      species: cleanSpecies,
+    });
+    const meta = normalizePackMeta(res, id, cleanName);
+    const store = readLocalStore();
+    if (store[id]) {
+      store[id].name = meta.name;
+      store[id].species = meta.species ?? cleanSpecies;
+      writeLocalStore(store);
+    }
+    return meta;
+  }
+
+  const store = readLocalStore();
+  if (!store[id]) {
+    store[id] = { id, name: cleanName, species: cleanSpecies, assets: emptyAssets() };
+  } else {
+    store[id].name = cleanName;
+    store[id].species = cleanSpecies;
+  }
+  writeLocalStore(store);
+  return {
+    id,
+    name: cleanName,
+    species: cleanSpecies,
+    isBuiltin: id === BUILTIN_PET_ID,
+  };
+}
+
+export async function exportPetPackBytes(petId: string): Promise<Uint8Array | null> {
+  if (!isTauri()) return null;
+  const id = sanitizePackId(petId);
+  try {
+    const res = await invoke<unknown>('export_pet_pack_bytes', { petId: id });
+    if (res instanceof Uint8Array) return res;
+    if (res instanceof ArrayBuffer) return new Uint8Array(res);
+    if (Array.isArray(res)) return new Uint8Array(res);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function importPetPackBytes(bytes: Uint8Array): Promise<PetPackMeta> {
+  const res = await invoke<unknown>('import_pet_pack_bytes', {
+    bytes: Array.from(bytes),
+  });
+  return normalizePackMeta(res, `pet-${Date.now().toString(36)}`, 'Imported Pet');
+}
+
+export async function openPetPackDir(petId: string): Promise<boolean> {
+  if (!isTauri()) return false;
+  const id = sanitizePackId(petId);
+  try {
+    await invoke('open_pet_pack_dir', { petId: id });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resetPetPackOverrides(petId: string): Promise<void> {
+  const id = sanitizePackId(petId);
+  if (isTauri()) {
+    try {
+      await invoke('reset_pet_pack_overrides', { petId: id });
+    } catch {
+      // Fallback handled by caller if needed
+    }
+  }
+  const store = readLocalStore();
+  if (store[id]) {
+    store[id].assets = emptyAssets();
+    writeLocalStore(store);
+  }
+  applyPackAssetsToRuntime(id, emptyAssets());
 }
 
 export async function deletePetPack(petId: string): Promise<void> {

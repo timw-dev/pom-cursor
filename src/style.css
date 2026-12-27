@@ -686,124 +686,7 @@ body.is-overlay {
   z-index: 6;
 }
 
-/* Tab 2: 16 Tricks Explorer */
-.tricks-layout {
-  display: block;
-}
-
-.tricks-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.tricks-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.compass-strip {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.snap-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--bg-app);
-  border: 1px solid var(--border);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-
-.snap-btn:hover {
-  background: var(--bg-hover);
-}
-
-.snap-btn.is-active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: #c8912a;
-}
-
-.tricks-body {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.tricks-stage-box {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.tricks-stage-box canvas {
-  width: 300px;
-  height: 300px;
-  display: block;
-}
-
-.tricks-stage-footer {
-  display: flex;
-  justify-content: center;
-}
-
-.tricks-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.trick-pill {
-  border: 1px solid var(--border);
-  background: var(--bg-app);
-  color: var(--text-main);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.trick-pill:hover {
-  background: var(--bg-hover);
-}
-
-.trick-pill.is-active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: #c8912a;
-}
-
-.trick-num {
-  font-size: 11px;
-  opacity: 0.65;
-}
-
-/* Tab 3: Custom Pet Action Studio */
+/* Tab 2: Pet Studio (Unified Character & Action Viewer + Editor) */
 .custom-layout {
   display: block;
 }
@@ -876,7 +759,7 @@ body.is-overlay {
 /* Active Action Inspector (no nested cards inside cards) */
 .studio-inspector {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-columns: 164px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   padding: 12px 0;
@@ -888,12 +771,26 @@ body.is-overlay {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+}
+
+.studio-stage-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+#seg-studio-render .seg-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
 }
 
 .studio-stage-box {
-  width: 128px;
-  height: 128px;
+  width: 148px;
+  height: 148px;
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -903,9 +800,41 @@ body.is-overlay {
 }
 
 #custom-stage-canvas {
-  width: 116px;
-  height: 116px;
+  width: 136px;
+  height: 136px;
   display: block;
+}
+
+.studio-angle-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+
+.angle-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 0;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.angle-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.angle-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: #c8912a;
 }
 
 .studio-stage-nav {
@@ -1311,9 +1240,31 @@ body.is-overlay {
   flex-wrap: wrap;
 }
 
+.squad-primary-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.squad-primary-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.squad-pack-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 130px;
+}
+
 .squad-pack-select {
   flex: 1 1 110px;
-  max-width: 150px;
+  max-width: 156px;
   padding: 3px 7px;
   font-size: 11.5px;
 }
@@ -1458,15 +1409,16 @@ body.is-overlay {
 
 @media (max-width: 760px) {
   .settings-layout,
-  .tricks-body,
   .studio-inspector {
     grid-template-columns: 1fr;
   }
 
   .studio-stage-col {
-    flex-direction: row;
-    justify-content: flex-start;
-    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .studio-angle-bar {
+    max-width: 220px;
   }
 
   .studio-stage-nav,

@@ -4,7 +4,7 @@ import './style.css';
 import { renderBonePlusPomeranian } from './pom/bonePlusRenderer';
 import { sampleBonePose } from './pom/boneRig';
 import type { ActionId } from './pom/boneTypes';
-import { ACTION_CYCLE_MS, ALL_ACTIONS } from './pom/boneTypes';
+import { ACTION_CYCLE_MS } from './pom/boneTypes';
 import { ENGINE_BONE_CONFIG, PomEngine } from './pom/engine';
 import type { Lang, StudioActionId, StudioGroup } from './pom/i18n';
 import { UI_STRINGS } from './pom/i18n';
@@ -14,8 +14,13 @@ import {
   createPetPack,
   deletePetPack,
   deletePetSpriteFile,
+  exportPetPackBytes,
+  importPetPackBytes,
   listPetPacks,
   loadPetPackAssets,
+  openPetPackDir,
+  renamePetPack,
+  resetPetPackOverrides,
   savePetSoundFile,
   savePetSpriteFile,
 } from './pom/petPacks';
@@ -64,7 +69,7 @@ import {
 } from './pom/spriteRenderer';
 import type { SpriteDirection, SpritePoseHint } from './pom/spriteRenderer';
 
-type ActiveTab = 'settings' | 'tricks' | 'custom';
+type ActiveTab = 'settings' | 'custom';
 
 interface StudioActionDef {
   id: StudioActionId;
@@ -1092,21 +1097,20 @@ async function initSettingsWindow(): Promise<void> {
   let activeTab: ActiveTab = 'settings';
   let lastPetRenderMode: 'illustrated' | 'smooth3d' =
     settings.cursorMode === 'smooth3d' ? 'smooth3d' : 'illustrated';
-  let tricksAction: ActionId = 'run';
-  let tricksDir: SpriteDirection = 'se';
-  let tricksPlaying = true;
-  let tricksShowBones = false;
+  let studioPetId = settings.activePetId;
+  let studioPackAssets: PetPackAssets = activePackAssets;
+  let studioRenderMode: 'illustrated' | 'smooth3d' = lastPetRenderMode;
+  let studioDir: SpriteDirection = 'se';
+  let studioShowBones = false;
   let clickCount = 0;
 
   // DOM References
   const appTitleEl = document.getElementById('txt-app-title') as HTMLHeadingElement;
-  const tabBtnSettings = document.getElementById('tab-btn-settings') as HTMLButtonElement;
-  const tabBtnTricks = document.getElementById('tab-btn-tricks') as HTMLButtonElement;
+  const tabBtnSettings = document.getElementById('tab-settings') as HTMLButtonElement;
   const tabBtnCustom = document.getElementById('tab-custom') as HTMLButtonElement;
   const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lang]'));
 
   const viewSettings = document.getElementById('view-settings') as HTMLElement;
-  const viewTricks = document.getElementById('view-tricks') as HTMLElement;
   const panelCustom = document.getElementById('panel-custom') as HTMLElement;
 
   // Section 1: Cursor Style & Quick Presets
@@ -1208,17 +1212,13 @@ async function initSettingsWindow(): Promise<void> {
   const valVolume = document.getElementById('val-volume') as HTMLSpanElement;
   const rngVolume = document.getElementById('rng-volume') as HTMLInputElement;
   const btnTestSound = document.getElementById('btn-test-sound') as HTMLButtonElement;
-  const rowCustomSound = document.getElementById('row-custom-sound') as HTMLDivElement;
-  const txtCustomSound = document.getElementById('txt-custom-sound') as HTMLSpanElement;
-  const customSoundInput = document.getElementById('customSoundInput') as HTMLInputElement;
-  const btnChooseSound = document.getElementById('btn-choose-sound') as HTMLButtonElement;
-  const customSoundNamePill = document.getElementById('custom-sound-name') as HTMLSpanElement;
-  const btnResetSound = document.getElementById('btn-reset-sound') as HTMLButtonElement;
-  const customSoundError = document.getElementById('custom-sound-error') as HTMLParagraphElement;
 
   // Section 4: Pet Squad
   const txtSecSquad = document.getElementById('txt-sec-squad') as HTMLHeadingElement;
   const btnAddExtraPet = document.getElementById('btn-add-extra-pet') as HTMLButtonElement;
+  const txtSquadPrimaryBadge = document.getElementById('txt-squad-primary-badge') as HTMLSpanElement;
+  const selPrimaryPack = document.getElementById('sel-primary-pack') as HTMLSelectElement;
+  const btnEditPrimaryPet = document.getElementById('btn-edit-primary-pet') as HTMLButtonElement;
   const squad3dHint = document.getElementById('squad-3d-hint') as HTMLParagraphElement;
   const squadEmptyHint = document.getElementById('squad-empty-hint') as HTMLParagraphElement;
   const squadList = document.getElementById('squad-list') as HTMLDivElement;
@@ -1247,33 +1247,32 @@ async function initSettingsWindow(): Promise<void> {
   const ctxSettingsBtn = document.getElementById('ctx-settings') as HTMLButtonElement;
   const ctxHideBtn = document.getElementById('ctx-hide') as HTMLButtonElement;
 
-  // Tricks Tab
-  const txtTricksTitle = document.getElementById('txt-tricks-title') as HTMLHeadingElement;
-  const txtTricksHint = document.getElementById('txt-tricks-hint') as HTMLParagraphElement;
-  const snapButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-dir]'));
-  const btnTricksPlay = document.getElementById('btn-tricks-play') as HTMLButtonElement;
-  const btnTricksBones = document.getElementById('btn-tricks-bones') as HTMLButtonElement;
-  const tricksStage = document.getElementById('tricks-stage') as HTMLCanvasElement;
-  const tricksActiveLabel = document.getElementById('tricks-active-label') as HTMLSpanElement;
-  const tricksGrid = document.getElementById('tricks-grid') as HTMLDivElement;
-
-  // Custom Pet Action Studio Tab
+  // Pet Studio Tab (Unified Character & Action Viewer + Editor)
   const txtCustomTitle = document.getElementById('txt-custom-title') as HTMLHeadingElement;
   const txtCustomIntro = document.getElementById('txt-custom-intro') as HTMLParagraphElement;
   const customPackInput = document.getElementById('custom-pack-input') as HTMLInputElement;
   const btnImportPack = document.getElementById('btn-import-pack') as HTMLButtonElement;
   const btnExportPack = document.getElementById('btn-export-pack') as HTMLButtonElement;
+  const btnOpenPackDir = document.getElementById('btn-open-pack-dir') as HTMLButtonElement;
+  const btnReloadPack = document.getElementById('btn-reload-pack') as HTMLButtonElement;
   const btnResetAllCustom = document.getElementById('btn-reset-all-custom') as HTMLButtonElement;
   const customPackError = document.getElementById('custom-pack-error') as HTMLParagraphElement;
 
   const txtPackBarLabel = document.getElementById('txt-pack-bar-label') as HTMLLabelElement;
   const selPetPack = document.getElementById('sel-pet-pack') as HTMLSelectElement;
   const btnCreatePetPack = document.getElementById('btn-create-pet-pack') as HTMLButtonElement;
+  const btnRenamePetPack = document.getElementById('btn-rename-pet-pack') as HTMLButtonElement;
+  const btnUseAsPrimary = document.getElementById('btn-use-as-primary') as HTMLButtonElement;
   const btnDeletePetPack = document.getElementById('btn-delete-pet-pack') as HTMLButtonElement;
   const createPetInline = document.getElementById('create-pet-inline') as HTMLDivElement;
   const inpNewPetName = document.getElementById('inp-new-pet-name') as HTMLInputElement;
   const btnConfirmCreatePet = document.getElementById('btn-confirm-create-pet') as HTMLButtonElement;
   const btnCancelCreatePet = document.getElementById('btn-cancel-create-pet') as HTMLButtonElement;
+  const renamePetInline = document.getElementById('rename-pet-inline') as HTMLDivElement;
+  const inpRenamePetName = document.getElementById('inp-rename-pet-name') as HTMLInputElement;
+  const inpRenamePetSpecies = document.getElementById('inp-rename-pet-species') as HTMLInputElement;
+  const btnConfirmRenamePet = document.getElementById('btn-confirm-rename-pet') as HTMLButtonElement;
+  const btnCancelRenamePet = document.getElementById('btn-cancel-rename-pet') as HTMLButtonElement;
   const txtPromptDescLabel = document.getElementById('txt-prompt-desc-label') as HTMLLabelElement;
   const inpPetPromptDesc = document.getElementById('inp-pet-prompt-desc') as HTMLInputElement;
 
@@ -1281,6 +1280,12 @@ async function initSettingsWindow(): Promise<void> {
     document.querySelectorAll<HTMLButtonElement>('[data-studio-group]'),
   );
   const customSearchInput = document.getElementById('custom-search') as HTMLInputElement;
+  const btnStudio2d = document.getElementById('btn-studio-2d') as HTMLButtonElement;
+  const btnStudio3d = document.getElementById('btn-studio-3d') as HTMLButtonElement;
+  const btnStudioBones = document.getElementById('btn-studio-bones') as HTMLButtonElement;
+  const studioAngleButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-studio-dir]'),
+  );
   const customStageCanvas = document.getElementById('custom-stage-canvas') as HTMLCanvasElement;
   const btnActionPrev = document.getElementById('btn-action-prev') as HTMLButtonElement;
   const btnActionNext = document.getElementById('btn-action-next') as HTMLButtonElement;
@@ -1290,6 +1295,7 @@ async function initSettingsWindow(): Promise<void> {
   const studioActionGroupTag = document.getElementById('studio-action-group-tag') as HTMLSpanElement;
   const studioStatusBadge = document.getElementById('studio-status-badge') as HTMLSpanElement;
   const studioActionRecipe = document.getElementById('studio-action-recipe') as HTMLParagraphElement;
+  const studio3dSlotsNote = document.getElementById('studio-3d-slots-note') as HTMLParagraphElement;
   const customSheetFileInput = document.getElementById('custom-sheet-file-input') as HTMLInputElement;
   const btnCopyActionPrompt = document.getElementById('btn-copy-action-prompt') as HTMLButtonElement;
   const btnSliceActionSheet = document.getElementById('btn-slice-action-sheet') as HTMLButtonElement;
@@ -1331,7 +1337,7 @@ async function initSettingsWindow(): Promise<void> {
   }
 
   function getStudioActionStatus(def: StudioActionDef): 'custom' | 'ready' | 'fallback' {
-    if (def.frames.some((f) => Boolean(activePackAssets.sprites[f.key]))) {
+    if (def.frames.some((f) => Boolean(studioPackAssets.sprites[f.key]))) {
       return 'custom';
     }
     return def.hasNativeFrames ? 'ready' : 'fallback';
@@ -1341,11 +1347,11 @@ async function initSettingsWindow(): Promise<void> {
     if (!audioType) return;
     unlockAudio();
     if (audioType === 'bark') {
-      playPuppyBark(settings.soundVolume, activePackAssets.barkDataUrl, true);
+      playPuppyBark(settings.soundVolume, studioPackAssets.barkDataUrl, true);
     } else if (audioType === 'yip') {
-      playYip(settings.soundVolume, activePackAssets.yipDataUrl, true);
+      playYip(settings.soundVolume, studioPackAssets.yipDataUrl, true);
     } else if (audioType === 'yawn') {
-      playYawn(settings.soundVolume, activePackAssets.yawnDataUrl, true);
+      playYawn(settings.soundVolume, studioPackAssets.yawnDataUrl, true);
     } else if (audioType === 'pant') {
       playPant(settings.soundVolume, true);
     }
@@ -1355,6 +1361,55 @@ async function initSettingsWindow(): Promise<void> {
     if (isTauri()) {
       void emit('pet-pack-updated', { petId }).catch(() => {});
     }
+  }
+
+  function getPackDisplayName(petId: string): string {
+    const t = UI_STRINGS[settings.lang];
+    if (petId === BUILTIN_PET_ID) return t.packDefaultName;
+    const found = availablePacks.find((p) => p.id === petId);
+    return found?.name || petId;
+  }
+
+  function makeSafeExportFileStem(petId: string): string {
+    const rawName = getPackDisplayName(petId);
+    const slug = rawName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    return slug || petId;
+  }
+
+  function syncPromptDescForPack(petId: string): void {
+    const t = UI_STRINGS[settings.lang];
+    const meta = availablePacks.find((p) => p.id === petId);
+    if (meta?.species && meta.species !== 'dog' && meta.species !== 'custom') {
+      inpPetPromptDesc.value = meta.species;
+    } else if (petId === BUILTIN_PET_ID) {
+      inpPetPromptDesc.value = t.promptDescDefault;
+    } else {
+      inpPetPromptDesc.value = meta?.name || t.promptDescDefault;
+    }
+  }
+
+  async function selectStudioPack(petId: string, switchTab = false): Promise<void> {
+    const validId = availablePacks.some((p) => p.id === petId) ? petId : BUILTIN_PET_ID;
+    studioPetId = validId;
+    createPetInline.hidden = true;
+    renamePetInline.hidden = true;
+    customPackError.hidden = true;
+    studioSliceFeedback.hidden = true;
+    syncPromptDescForPack(validId);
+    studioPackAssets = await loadPetPackAssets(validId, settings);
+    if (validId === settings.activePetId) {
+      activePackAssets = studioPackAssets;
+    }
+    if (switchTab) {
+      activeTab = 'custom';
+    }
+    syncUi();
   }
 
   const engine = new PomEngine(previewArena.clientWidth || 380, previewArena.clientHeight || 380, true);
@@ -1381,30 +1436,6 @@ async function initSettingsWindow(): Promise<void> {
     mockWindow.style.top = `${mockY}px`;
     engine.setWanderPlatform({ x: mockX, y: mockY, width: winW, height: winH }, shaken);
   }
-
-  // Build 16 Trick Pills
-  const trickButtons = new Map<ActionId, HTMLButtonElement>();
-  ALL_ACTIONS.forEach((actId, idx) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'trick-pill';
-    btn.innerHTML = `<span class="trick-name"></span><span class="trick-num tabular-nums">${String(idx + 1).padStart(2, '0')}</span>`;
-    btn.addEventListener('click', () => {
-      tricksAction = actId;
-      if (settings.soundEnabled && settings.soundVolume > 0) {
-        if (actId === 'bark') {
-          unlockAudio();
-          playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
-        } else if (actId === 'pant') {
-          unlockAudio();
-          playPant(settings.soundVolume, true);
-        }
-      }
-      syncUi();
-    });
-    tricksGrid.appendChild(btn);
-    trickButtons.set(actId, btn);
-  });
 
   // Action Studio Events wired once (frame slots & list rows bind dynamically)
 
@@ -1462,17 +1493,13 @@ async function initSettingsWindow(): Promise<void> {
 
     appTitleEl.textContent = t.appTitle;
     tabBtnSettings.textContent = t.tabSettings;
-    tabBtnTricks.textContent = t.tabTricks;
     tabBtnCustom.textContent = t.tabCustom;
     tabBtnSettings.classList.toggle('is-active', activeTab === 'settings');
     tabBtnSettings.setAttribute('aria-selected', String(activeTab === 'settings'));
-    tabBtnTricks.classList.toggle('is-active', activeTab === 'tricks');
-    tabBtnTricks.setAttribute('aria-selected', String(activeTab === 'tricks'));
     tabBtnCustom.classList.toggle('is-active', activeTab === 'custom');
     tabBtnCustom.setAttribute('aria-selected', String(activeTab === 'custom'));
 
     viewSettings.hidden = activeTab !== 'settings';
-    viewTricks.hidden = activeTab !== 'tricks';
     panelCustom.hidden = activeTab !== 'custom';
 
     langButtons.forEach((b) => {
@@ -1630,27 +1657,16 @@ async function initSettingsWindow(): Promise<void> {
     });
 
     rowVolume.hidden = !settings.soundEnabled;
-    rowCustomSound.hidden = !settings.soundEnabled;
     txtVolume.textContent = t.labelSoundVolume;
     const volPct = Math.round(settings.soundVolume * 100);
     valVolume.textContent = `${volPct}%`;
     rngVolume.value = String(volPct);
     btnTestSound.textContent = t.btnTestSound;
 
-    txtCustomSound.textContent = t.labelCustomSound;
-    btnChooseSound.textContent = t.btnChooseAudio;
-    const hasCustomSound = Boolean(settings.customSoundDataUrl);
-    customSoundNamePill.textContent = hasCustomSound
-      ? settings.customSoundName || t.customSoundDefault
-      : t.customSoundDefault;
-    customSoundNamePill.classList.toggle('is-default', !hasCustomSound);
-    btnResetSound.hidden = !hasCustomSound;
-    btnResetSound.title = t.btnResetCustomSoundTitle;
-    btnResetSound.setAttribute('aria-label', t.btnResetCustomSoundTitle);
-    customSoundError.textContent = t.customSoundError;
-
     // Pet Squad Card
     txtSecSquad.textContent = t.secSquad;
+    txtSquadPrimaryBadge.textContent = t.squadPrimaryBadge;
+    btnEditPrimaryPet.textContent = t.btnEditPet;
     btnAddExtraPet.textContent = t.btnAddExtraPet;
     btnAddExtraPet.disabled =
       settings.cursorMode === 'smooth3d' || settings.extraPets.length >= MAX_EXTRA_PETS;
@@ -1658,6 +1674,23 @@ async function initSettingsWindow(): Promise<void> {
     squad3dHint.hidden = settings.cursorMode !== 'smooth3d';
     squadEmptyHint.textContent = t.squadEmptyHint;
     squadEmptyHint.hidden = settings.extraPets.length > 0 || settings.cursorMode === 'smooth3d';
+
+    const packOptionsKey = availablePacks
+      .map((p) => `${p.id}:${p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name}`)
+      .join('|');
+    if (selPrimaryPack.dataset.optionsKey !== packOptionsKey) {
+      selPrimaryPack.dataset.optionsKey = packOptionsKey;
+      selPrimaryPack.innerHTML = '';
+      for (const p of availablePacks) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name;
+        selPrimaryPack.appendChild(opt);
+      }
+    }
+    selPrimaryPack.value = availablePacks.some((p) => p.id === settings.activePetId)
+      ? settings.activePetId
+      : BUILTIN_PET_ID;
 
     const squadFingerprint = [
       settings.lang,
@@ -1717,6 +1750,9 @@ async function initSettingsWindow(): Promise<void> {
         const controls = document.createElement('div');
         controls.className = 'squad-row-controls';
 
+        const packWrap = document.createElement('div');
+        packWrap.className = 'squad-pack-wrap';
+
         const packSelect = document.createElement('select');
         packSelect.className = 'select-input squad-pack-select';
         packSelect.setAttribute('aria-label', t.squadPackLabel);
@@ -1736,6 +1772,21 @@ async function initSettingsWindow(): Promise<void> {
           });
           persistAndSync();
         });
+
+        const editPackBtn = document.createElement('button');
+        editPackBtn.type = 'button';
+        editPackBtn.className = 'mini-btn mini-btn-icon';
+        editPackBtn.textContent = '✏️';
+        editPackBtn.title = t.btnEditPackTitle;
+        editPackBtn.setAttribute('aria-label', t.btnEditPackTitle);
+        editPackBtn.addEventListener('click', () => {
+          void selectStudioPack(ep.petPackId, true).then(() => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+        });
+
+        packWrap.appendChild(packSelect);
+        packWrap.appendChild(editPackBtn);
 
         const sizeWrap = document.createElement('div');
         sizeWrap.className = 'squad-size-wrap';
@@ -1766,7 +1817,7 @@ async function initSettingsWindow(): Promise<void> {
 
         sizeWrap.appendChild(sizeLabel);
         sizeWrap.appendChild(sizeRange);
-        controls.appendChild(packSelect);
+        controls.appendChild(packWrap);
         controls.appendChild(sizeWrap);
 
         row.appendChild(top);
@@ -1803,52 +1854,39 @@ async function initSettingsWindow(): Promise<void> {
     previewPet.style.height = `${previewCfg.petSize}px`;
     syncMockWindowPlatform(false);
 
-    // Tricks Tab (Fix Bug A: honor lastPetRenderMode when cursorMode is 'normal')
-    const effectiveTricksMode =
-      settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
-    txtTricksTitle.textContent = t.tricksTitle;
-    txtTricksHint.textContent = t.tricksHint;
-    btnTricksPlay.textContent = tricksPlaying ? t.btnPause : t.btnPlay;
-    btnTricksPlay.classList.toggle('is-active', tricksPlaying);
-    btnTricksBones.textContent = t.btnShowBones;
-    btnTricksBones.classList.toggle('is-active', tricksShowBones);
-    btnTricksBones.hidden = effectiveTricksMode === 'illustrated';
+    // Pet Studio Tab (Unified Character & Action Viewer + Editor)
+    if (!availablePacks.some((p) => p.id === studioPetId)) {
+      studioPetId = settings.activePetId;
+    }
 
-    snapButtons.forEach((b) => {
-      b.classList.toggle('is-active', (b.dataset.dir as SpriteDirection) === tricksDir);
-    });
-
-    trickButtons.forEach((btn, id) => {
-      const nameSpan = btn.querySelector('.trick-name');
-      if (nameSpan) nameSpan.textContent = t.actions[id];
-      btn.classList.toggle('is-active', id === tricksAction);
-    });
-
-    const dirMeta = DIR_BY_ID[tricksDir];
-    tricksActiveLabel.textContent = `${t.actions[tricksAction]} · ${dirMeta.label} (${dirMeta.yawDeg}°)`;
-
-    // Custom Pet Action Studio Tab
     txtCustomTitle.textContent = t.customTitle;
     txtCustomIntro.textContent = t.customIntro;
     btnImportPack.textContent = t.btnImportPack;
     btnExportPack.textContent = t.btnExportPack;
+    btnOpenPackDir.textContent = t.btnOpenPackDir;
+    btnOpenPackDir.hidden = !isTauri();
+    btnReloadPack.textContent = t.btnReloadPack;
     btnResetAllCustom.textContent = t.btnResetAllCustom;
     txtPackBarLabel.textContent = t.packBarLabel;
     btnCreatePetPack.textContent = t.btnCreatePet;
+    btnRenamePetPack.textContent = t.btnRenamePet;
+    btnUseAsPrimary.textContent = t.btnUseAsPrimary;
+    btnUseAsPrimary.hidden = studioPetId === settings.activePetId;
     btnDeletePetPack.textContent = t.btnDeletePet;
-    btnDeletePetPack.hidden = settings.activePetId === BUILTIN_PET_ID;
+    btnDeletePetPack.hidden = studioPetId === BUILTIN_PET_ID;
     inpNewPetName.placeholder = t.newPetPlaceholder;
     btnConfirmCreatePet.textContent = t.btnConfirmCreate;
     btnCancelCreatePet.textContent = t.btnCancel;
+    inpRenamePetName.placeholder = t.renameNamePlaceholder;
+    inpRenamePetSpecies.placeholder = t.renameSpeciesPlaceholder;
+    btnConfirmRenamePet.textContent = t.btnSave;
+    btnCancelRenamePet.textContent = t.btnCancel;
     txtPromptDescLabel.textContent = t.promptDescLabel;
     if (!inpPetPromptDesc.value.trim()) {
       inpPetPromptDesc.value = t.promptDescDefault;
     }
 
     // Sync Pet Pack selector options without losing selected value
-    const packOptionsKey = availablePacks
-      .map((p) => `${p.id}:${p.id === BUILTIN_PET_ID ? t.packDefaultName : p.name}`)
-      .join('|');
     if (selPetPack.dataset.optionsKey !== packOptionsKey) {
       selPetPack.dataset.optionsKey = packOptionsKey;
       selPetPack.innerHTML = '';
@@ -1859,7 +1897,22 @@ async function initSettingsWindow(): Promise<void> {
         selPetPack.appendChild(opt);
       }
     }
-    selPetPack.value = settings.activePetId;
+    selPetPack.value = studioPetId;
+
+    // Stage Controls (2D | 3D, Xương 3D, 8-angle strip)
+    btnStudio2d.textContent = t.studioRender2d;
+    btnStudio3d.textContent = t.studioRender3d;
+    btnStudio2d.classList.toggle('is-active', studioRenderMode === 'illustrated');
+    btnStudio3d.classList.toggle('is-active', studioRenderMode === 'smooth3d');
+    btnStudioBones.textContent = t.studioShowBones;
+    btnStudioBones.hidden = studioRenderMode !== 'smooth3d';
+    btnStudioBones.classList.toggle('is-active', studioShowBones);
+    btnStudioBones.setAttribute('aria-pressed', String(studioShowBones));
+    studio3dSlotsNote.textContent = t.studio3dSlotsNote;
+    studio3dSlotsNote.hidden = studioRenderMode !== 'smooth3d';
+    studioAngleButtons.forEach((b) => {
+      b.classList.toggle('is-active', (b.dataset.studioDir as SpriteDirection) === studioDir);
+    });
 
     customSearchInput.placeholder = t.studioSearchPlaceholder;
     studioGroupButtons.forEach((b) => {
@@ -1922,7 +1975,7 @@ async function initSettingsWindow(): Promise<void> {
     // Frame Slots Row
     customFrameSlots.innerHTML = '';
     activeDef.frames.forEach((frame, idx) => {
-      const isCustom = Boolean(activePackAssets.sprites[frame.key]);
+      const isCustom = Boolean(studioPackAssets.sprites[frame.key]);
       const frameLabel = actionCopy.frameLabels[idx] ?? t.customPoseLabels[frame.key] ?? frame.key;
 
       const slot = document.createElement('div');
@@ -1935,7 +1988,7 @@ async function initSettingsWindow(): Promise<void> {
       thumb.width = 52;
       thumb.height = 52;
       thumb.alt = frameLabel;
-      thumb.src = getSpritePreviewUrl(frame.key, settings.activePetId);
+      thumb.src = getSpritePreviewUrl(frame.key, studioPetId);
       thumbWrap.appendChild(thumb);
 
       const meta = document.createElement('div');
@@ -1967,19 +2020,22 @@ async function initSettingsWindow(): Promise<void> {
       resetBtn.title = t.btnResetPoseTitle;
       resetBtn.setAttribute('aria-label', t.btnResetPoseTitle);
       resetBtn.addEventListener('click', () => {
-        if (!(frame.key in activePackAssets.sprites)) return;
-        const nextSprites = { ...activePackAssets.sprites };
+        if (!(frame.key in studioPackAssets.sprites)) return;
+        const nextSprites = { ...studioPackAssets.sprites };
         delete nextSprites[frame.key];
-        activePackAssets = { ...activePackAssets, sprites: nextSprites };
-        setPetPackSprites(settings.activePetId, nextSprites);
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        studioPackAssets = { ...studioPackAssets, sprites: nextSprites };
+        if (studioPetId === settings.activePetId) {
+          activePackAssets = studioPackAssets;
+        }
+        setPetPackSprites(studioPetId, nextSprites);
+        if (studioPetId === BUILTIN_PET_ID) {
           const nextSettingsSprites = { ...settings.customSprites };
           delete nextSettingsSprites[frame.key];
           settings.customSprites = nextSettingsSprites;
           setCustomSprites(settings.customSprites);
         }
-        void deletePetSpriteFile(settings.activePetId, frame.key).then(() => {
-          emitPetPackUpdated(settings.activePetId);
+        void deletePetSpriteFile(studioPetId, frame.key).then(() => {
+          emitPetPackUpdated(studioPetId);
         });
         persistAndSync();
       });
@@ -2016,17 +2072,17 @@ async function initSettingsWindow(): Promise<void> {
         let pillText = t.customSoundDefault;
         if (activeDef.audioType === 'bark') {
           customSoundSlotLabel.textContent = t.customBarkLabel;
-          hasAudio = Boolean(activePackAssets.barkDataUrl);
+          hasAudio = Boolean(studioPackAssets.barkDataUrl);
           pillText = hasAudio
-            ? activePackAssets.barkName || t.customAudioConfigured
+            ? studioPackAssets.barkName || t.customAudioConfigured
             : t.customSoundDefault;
         } else if (activeDef.audioType === 'yip') {
           customSoundSlotLabel.textContent = t.customYipLabel;
-          hasAudio = Boolean(activePackAssets.yipDataUrl);
+          hasAudio = Boolean(studioPackAssets.yipDataUrl);
           pillText = hasAudio ? t.customAudioConfigured : t.customSoundDefault;
         } else {
           customSoundSlotLabel.textContent = t.customYawnLabel;
-          hasAudio = Boolean(activePackAssets.yawnDataUrl);
+          hasAudio = Boolean(studioPackAssets.yawnDataUrl);
           pillText = hasAudio ? t.customAudioConfigured : t.customSoundDefault;
         }
         customSoundSlotPill.textContent = pillText;
@@ -2038,13 +2094,13 @@ async function initSettingsWindow(): Promise<void> {
       customActionAudioError.hidden = true;
     }
 
-    // Filtered Compact Action List (Fix Bug B: fingerprint guard prevents list DOM thrashing)
-    const customKeysHash = Object.keys(activePackAssets.sprites).sort().join(',');
+    // Filtered Compact Action List (Fingerprint guard prevents list DOM thrashing)
+    const customKeysHash = Object.keys(studioPackAssets.sprites).sort().join(',');
     const listFingerprint = [
       filterKey,
       studioSelectedAction,
       settings.lang,
-      settings.activePetId,
+      studioPetId,
       customKeysHash,
     ].join('::');
 
@@ -2071,7 +2127,7 @@ async function initSettingsWindow(): Promise<void> {
           thumb.width = 30;
           thumb.height = 30;
           thumb.alt = copy.title;
-          thumb.src = getSpritePreviewUrl(def.frames[0].key, settings.activePetId);
+          thumb.src = getSpritePreviewUrl(def.frames[0].key, studioPetId);
 
           const nameSpan = document.createElement('span');
           nameSpan.className = 'action-row-name';
@@ -2141,6 +2197,9 @@ async function initSettingsWindow(): Promise<void> {
         setCustomSprites(settings.customSprites);
         void loadPetPackAssets(settings.activePetId, settings).then((assets) => {
           activePackAssets = assets;
+          if (studioPetId === settings.activePetId) {
+            studioPackAssets = assets;
+          }
           syncUi();
         });
         syncUi();
@@ -2195,10 +2254,6 @@ async function initSettingsWindow(): Promise<void> {
   // Tab & Language Events
   tabBtnSettings.addEventListener('click', () => {
     activeTab = 'settings';
-    syncUi();
-  });
-  tabBtnTricks.addEventListener('click', () => {
-    activeTab = 'tricks';
     syncUi();
   });
   tabBtnCustom.addEventListener('click', () => {
@@ -2339,7 +2394,11 @@ async function initSettingsWindow(): Promise<void> {
     settings.soundEnabled = chkSound.checked;
     if (settings.soundEnabled && settings.soundVolume > 0) {
       unlockAudio();
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
+      playPuppyBark(
+        settings.soundVolume,
+        activePackAssets.barkDataUrl ?? settings.customSoundDataUrl,
+        true,
+      );
     }
     persistAndSync();
   });
@@ -2350,6 +2409,23 @@ async function initSettingsWindow(): Promise<void> {
         settings.soundFrequency = freq;
         persistAndSync();
       }
+    });
+  });
+  selPrimaryPack.addEventListener('change', () => {
+    const nextPackId = selPrimaryPack.value || BUILTIN_PET_ID;
+    settings.activePetId = nextPackId;
+    void loadPetPackAssets(nextPackId, settings).then((assets) => {
+      activePackAssets = assets;
+      if (studioPetId === nextPackId) {
+        studioPackAssets = assets;
+      }
+      emitPetPackUpdated(nextPackId);
+      persistAndSync();
+    });
+  });
+  btnEditPrimaryPet.addEventListener('click', () => {
+    void selectStudioPack(settings.activePetId, true).then(() => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   });
   btnAddExtraPet.addEventListener('click', () => {
@@ -2391,7 +2467,11 @@ async function initSettingsWindow(): Promise<void> {
       now - lastVolumePreviewBarkTs >= 420
     ) {
       lastVolumePreviewBarkTs = now;
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
+      playPuppyBark(
+        settings.soundVolume,
+        activePackAssets.barkDataUrl ?? settings.customSoundDataUrl,
+        true,
+      );
       engine.triggerBark(false);
     }
   });
@@ -2409,70 +2489,22 @@ async function initSettingsWindow(): Promise<void> {
       now - lastVolumePreviewBarkTs >= 120
     ) {
       lastVolumePreviewBarkTs = now;
-      playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
+      playPuppyBark(
+        settings.soundVolume,
+        activePackAssets.barkDataUrl ?? settings.customSoundDataUrl,
+        true,
+      );
       engine.triggerBark(false);
     }
   });
   btnTestSound.addEventListener('click', () => {
     unlockAudio();
-    playPuppyBark(settings.soundVolume, settings.customSoundDataUrl, true);
+    playPuppyBark(
+      settings.soundVolume,
+      activePackAssets.barkDataUrl ?? settings.customSoundDataUrl,
+      true,
+    );
     engine.triggerBark(false);
-  });
-
-  btnChooseSound.addEventListener('click', () => {
-    customSoundError.hidden = true;
-    customSoundInput.click();
-  });
-
-  btnResetSound.addEventListener('click', () => {
-    settings.customSoundName = null;
-    settings.customSoundDataUrl = null;
-    customSoundError.hidden = true;
-    setCustomSound(null);
-    persistAndSync();
-  });
-
-  customSoundInput.addEventListener('change', () => {
-    const file = customSoundInput.files?.[0];
-    customSoundInput.value = '';
-    if (!file) return;
-
-    const maxFileBytes = 1_572_864; // 1.5 MiB
-    const hasAudioExt = /\.(mp3|wav|ogg|m4a|webm)$/i.test(file.name);
-    const isAudioMime = file.type ? file.type.startsWith('audio/') : hasAudioExt;
-    if (file.size > maxFileBytes || (!isAudioMime && !hasAudioExt)) {
-      customSoundError.textContent = UI_STRINGS[settings.lang].customSoundError;
-      customSoundError.hidden = false;
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.addEventListener('load', () => {
-      const result = reader.result;
-      if (
-        typeof result !== 'string' ||
-        !result.startsWith('data:audio/') ||
-        result.length > MAX_CUSTOM_SOUND_DATA_URL_LEN
-      ) {
-        customSoundError.textContent = UI_STRINGS[settings.lang].customSoundError;
-        customSoundError.hidden = false;
-        return;
-      }
-      customSoundError.hidden = true;
-      settings.customSoundDataUrl = result;
-      settings.customSoundName =
-        file.name.trim().slice(0, MAX_CUSTOM_SOUND_NAME_LEN) || null;
-      setCustomSound(settings.customSoundDataUrl);
-      persistAndSync();
-      if (settings.soundEnabled) {
-        playPuppyBark(settings.soundVolume, settings.customSoundDataUrl);
-      }
-    });
-    reader.addEventListener('error', () => {
-      customSoundError.textContent = UI_STRINGS[settings.lang].customSoundError;
-      customSoundError.hidden = false;
-    });
-    reader.readAsDataURL(file);
   });
 
   // Mock window drag & shake + Glove drag/pet state in Preview Arena
@@ -2754,38 +2786,43 @@ async function initSettingsWindow(): Promise<void> {
     txtClickCount.textContent = UI_STRINGS[settings.lang].previewClicks(clickCount);
   });
 
-  // Tricks Tab Toolbar
-  snapButtons.forEach((b) => {
+  // Pet Studio Controls (Unified Stage + Pack CRUD + .petpack Import/Export)
+  btnStudio2d.addEventListener('click', () => {
+    studioRenderMode = 'illustrated';
+    syncUi();
+  });
+  btnStudio3d.addEventListener('click', () => {
+    studioRenderMode = 'smooth3d';
+    syncUi();
+  });
+  btnStudioBones.addEventListener('click', () => {
+    studioShowBones = !studioShowBones;
+    syncUi();
+  });
+  studioAngleButtons.forEach((b) => {
     b.addEventListener('click', () => {
-      const d = b.dataset.dir as SpriteDirection | undefined;
+      const d = b.dataset.studioDir as SpriteDirection | undefined;
       if (d) {
-        tricksDir = d;
+        studioDir = d;
         syncUi();
       }
     });
   });
-  btnTricksPlay.addEventListener('click', () => {
-    tricksPlaying = !tricksPlaying;
-    syncUi();
-  });
-  btnTricksBones.addEventListener('click', () => {
-    tricksShowBones = !tricksShowBones;
-    syncUi();
-  });
 
-  // Custom Pet Action Studio Events
   selPetPack.addEventListener('change', () => {
     const nextPackId = selPetPack.value || BUILTIN_PET_ID;
-    settings.activePetId = nextPackId;
-    studioSliceFeedback.hidden = true;
-    customPackError.hidden = true;
-    void loadPetPackAssets(nextPackId, settings).then((assets) => {
-      activePackAssets = assets;
-      persistAndSync();
-    });
+    void selectStudioPack(nextPackId, false);
+  });
+
+  btnUseAsPrimary.addEventListener('click', () => {
+    settings.activePetId = studioPetId;
+    activePackAssets = studioPackAssets;
+    emitPetPackUpdated(studioPetId);
+    persistAndSync();
   });
 
   btnCreatePetPack.addEventListener('click', () => {
+    renamePetInline.hidden = true;
     createPetInline.hidden = !createPetInline.hidden;
     if (!createPetInline.hidden) {
       inpNewPetName.value = '';
@@ -2801,12 +2838,14 @@ async function initSettingsWindow(): Promise<void> {
   async function confirmCreateNewPack(): Promise<void> {
     const name = inpNewPetName.value.trim();
     if (!name) return;
-    const created = await createPetPack(name);
+    const species = inpPetPromptDesc.value.trim() || 'dog';
+    const created = await createPetPack(name, species);
     availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
-    settings.activePetId = created.id;
+    studioPetId = created.id;
     createPetInline.hidden = true;
     inpNewPetName.value = '';
-    activePackAssets = await loadPetPackAssets(created.id, settings);
+    syncPromptDescForPack(created.id);
+    studioPackAssets = await loadPetPackAssets(created.id, settings);
     emitPetPackUpdated(created.id);
     persistAndSync();
   }
@@ -2824,16 +2863,77 @@ async function initSettingsWindow(): Promise<void> {
     }
   });
 
+  btnRenamePetPack.addEventListener('click', () => {
+    createPetInline.hidden = true;
+    renamePetInline.hidden = !renamePetInline.hidden;
+    if (!renamePetInline.hidden) {
+      inpRenamePetName.value = getPackDisplayName(studioPetId);
+      inpRenamePetSpecies.value = inpPetPromptDesc.value.trim();
+      inpRenamePetName.focus();
+      inpRenamePetName.select();
+    }
+  });
+
+  btnCancelRenamePet.addEventListener('click', () => {
+    renamePetInline.hidden = true;
+  });
+
+  async function confirmRenamePack(): Promise<void> {
+    const newName = inpRenamePetName.value.trim();
+    if (!newName) return;
+    const newSpecies = inpRenamePetSpecies.value.trim() || inpPetPromptDesc.value.trim() || 'custom';
+    try {
+      customPackError.hidden = true;
+      const renamed = await renamePetPack(studioPetId, newName, newSpecies);
+      availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+      if (renamed.species) {
+        inpPetPromptDesc.value = renamed.species;
+      } else {
+        inpPetPromptDesc.value = newSpecies;
+      }
+      renamePetInline.hidden = true;
+      emitPetPackUpdated(studioPetId);
+      persistAndSync();
+    } catch (err) {
+      customPackError.textContent =
+        err instanceof Error && err.message ? err.message : UI_STRINGS[settings.lang].customPackError;
+      customPackError.hidden = false;
+    }
+  }
+
+  btnConfirmRenamePet.addEventListener('click', () => {
+    void confirmRenamePack();
+  });
+
+  [inpRenamePetName, inpRenamePetSpecies].forEach((inp) => {
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void confirmRenamePack();
+      } else if (e.key === 'Escape') {
+        renamePetInline.hidden = true;
+      }
+    });
+  });
+
   btnDeletePetPack.addEventListener('click', () => {
-    const targetId = settings.activePetId;
+    const targetId = studioPetId;
     if (targetId === BUILTIN_PET_ID) return;
     void deletePetPack(targetId).then(async () => {
       availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
-      settings.activePetId = BUILTIN_PET_ID;
+      if (settings.activePetId === targetId) {
+        settings.activePetId = BUILTIN_PET_ID;
+      }
       settings.extraPets = settings.extraPets.map((ep) =>
         ep.petPackId === targetId ? { ...ep, petPackId: BUILTIN_PET_ID } : ep,
       );
-      activePackAssets = await loadPetPackAssets(BUILTIN_PET_ID, settings);
+      studioPetId = settings.activePetId;
+      studioPackAssets = await loadPetPackAssets(studioPetId, settings);
+      activePackAssets =
+        studioPetId === settings.activePetId
+          ? studioPackAssets
+          : await loadPetPackAssets(settings.activePetId, settings);
+      syncPromptDescForPack(studioPetId);
       emitPetPackUpdated(BUILTIN_PET_ID);
       persistAndSync();
     });
@@ -2876,15 +2976,15 @@ async function initSettingsWindow(): Promise<void> {
       centered: def.id === 'roll',
     })
       .then(async (slicedUrls) => {
-        const nextSprites = { ...activePackAssets.sprites };
+        const nextSprites = { ...studioPackAssets.sprites };
         const nextSettingsSprites =
-          settings.activePetId === BUILTIN_PET_ID ? { ...settings.customSprites } : null;
+          studioPetId === BUILTIN_PET_ID ? { ...settings.customSprites } : null;
 
         for (let i = 0; i < def.frames.length && i < slicedUrls.length; i++) {
           const key = def.frames[i].key;
           const url = slicedUrls[i];
           nextSprites[key] = url;
-          const { storedInBackend } = await savePetSpriteFile(settings.activePetId, key, url);
+          const { storedInBackend } = await savePetSpriteFile(studioPetId, key, url);
           if (nextSettingsSprites) {
             if (storedInBackend) {
               delete nextSettingsSprites[key];
@@ -2894,8 +2994,11 @@ async function initSettingsWindow(): Promise<void> {
           }
         }
 
-        activePackAssets = { ...activePackAssets, sprites: nextSprites };
-        setPetPackSprites(settings.activePetId, nextSprites);
+        studioPackAssets = { ...studioPackAssets, sprites: nextSprites };
+        if (studioPetId === settings.activePetId) {
+          activePackAssets = studioPackAssets;
+        }
+        setPetPackSprites(studioPetId, nextSprites);
         if (nextSettingsSprites) {
           settings.customSprites = clampSettings({
             ...settings,
@@ -2907,7 +3010,7 @@ async function initSettingsWindow(): Promise<void> {
         );
         studioSliceFeedback.classList.remove('is-error');
         studioSliceFeedback.hidden = false;
-        emitPetPackUpdated(settings.activePetId);
+        emitPetPackUpdated(studioPetId);
         persistAndSync();
       })
       .catch(() => {
@@ -2992,31 +3095,34 @@ async function initSettingsWindow(): Promise<void> {
       (dataUrl) => {
         customActionAudioError.hidden = true;
         const cleanName = file.name.trim().slice(0, MAX_CUSTOM_SOUND_NAME_LEN) || null;
-        void savePetSoundFile(settings.activePetId, targetType, dataUrl, cleanName).then(
+        void savePetSoundFile(studioPetId, targetType, dataUrl, cleanName).then(
           ({ storedInBackend }) => {
             if (targetType === 'bark') {
-              activePackAssets = {
-                ...activePackAssets,
+              studioPackAssets = {
+                ...studioPackAssets,
                 barkDataUrl: dataUrl,
                 barkName: cleanName,
               };
-              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+              if (studioPetId === BUILTIN_PET_ID && !storedInBackend) {
                 settings.customSoundDataUrl = dataUrl;
                 settings.customSoundName = cleanName;
               }
             } else if (targetType === 'yip') {
-              activePackAssets = { ...activePackAssets, yipDataUrl: dataUrl };
-              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+              studioPackAssets = { ...studioPackAssets, yipDataUrl: dataUrl };
+              if (studioPetId === BUILTIN_PET_ID && !storedInBackend) {
                 settings.customYipDataUrl = dataUrl;
               }
             } else {
-              activePackAssets = { ...activePackAssets, yawnDataUrl: dataUrl };
-              if (settings.activePetId === BUILTIN_PET_ID && !storedInBackend) {
+              studioPackAssets = { ...studioPackAssets, yawnDataUrl: dataUrl };
+              if (studioPetId === BUILTIN_PET_ID && !storedInBackend) {
                 settings.customYawnDataUrl = dataUrl;
               }
             }
-            applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
-            emitPetPackUpdated(settings.activePetId);
+            if (studioPetId === settings.activePetId) {
+              activePackAssets = studioPackAssets;
+            }
+            applyPackAssetsToRuntime(studioPetId, studioPackAssets);
+            emitPetPackUpdated(studioPetId);
             persistAndSync();
             playStudioActionAudio(targetType);
           },
@@ -3034,26 +3140,29 @@ async function initSettingsWindow(): Promise<void> {
     if (!def?.audioType || def.audioType === 'pant') return;
     const targetType = def.audioType;
     customActionAudioError.hidden = true;
-    void savePetSoundFile(settings.activePetId, targetType, null, null).then(() => {
+    void savePetSoundFile(studioPetId, targetType, null, null).then(() => {
       if (targetType === 'bark') {
-        activePackAssets = { ...activePackAssets, barkDataUrl: null, barkName: null };
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        studioPackAssets = { ...studioPackAssets, barkDataUrl: null, barkName: null };
+        if (studioPetId === BUILTIN_PET_ID) {
           settings.customSoundDataUrl = null;
           settings.customSoundName = null;
         }
       } else if (targetType === 'yip') {
-        activePackAssets = { ...activePackAssets, yipDataUrl: null };
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        studioPackAssets = { ...studioPackAssets, yipDataUrl: null };
+        if (studioPetId === BUILTIN_PET_ID) {
           settings.customYipDataUrl = null;
         }
       } else {
-        activePackAssets = { ...activePackAssets, yawnDataUrl: null };
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        studioPackAssets = { ...studioPackAssets, yawnDataUrl: null };
+        if (studioPetId === BUILTIN_PET_ID) {
           settings.customYawnDataUrl = null;
         }
       }
-      applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
-      emitPetPackUpdated(settings.activePetId);
+      if (studioPetId === settings.activePetId) {
+        activePackAssets = studioPackAssets;
+      }
+      applyPackAssetsToRuntime(studioPetId, studioPackAssets);
+      emitPetPackUpdated(studioPetId);
       persistAndSync();
     });
   });
@@ -3069,15 +3178,18 @@ async function initSettingsWindow(): Promise<void> {
       .then(async (dataUrl) => {
         customPackError.hidden = true;
         studioSliceFeedback.hidden = true;
-        const nextSprites = { ...activePackAssets.sprites, [targetKey]: dataUrl };
-        activePackAssets = { ...activePackAssets, sprites: nextSprites };
-        setPetPackSprites(settings.activePetId, nextSprites);
+        const nextSprites = { ...studioPackAssets.sprites, [targetKey]: dataUrl };
+        studioPackAssets = { ...studioPackAssets, sprites: nextSprites };
+        if (studioPetId === settings.activePetId) {
+          activePackAssets = studioPackAssets;
+        }
+        setPetPackSprites(studioPetId, nextSprites);
         const { storedInBackend } = await savePetSpriteFile(
-          settings.activePetId,
+          studioPetId,
           targetKey,
           dataUrl,
         );
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        if (studioPetId === BUILTIN_PET_ID) {
           const nextSettingsSprites = { ...settings.customSprites };
           if (storedInBackend) {
             delete nextSettingsSprites[targetKey];
@@ -3089,7 +3201,7 @@ async function initSettingsWindow(): Promise<void> {
             customSprites: nextSettingsSprites,
           }).customSprites;
         }
-        emitPetPackUpdated(settings.activePetId);
+        emitPetPackUpdated(studioPetId);
         persistAndSync();
       })
       .catch(() => {
@@ -3098,25 +3210,68 @@ async function initSettingsWindow(): Promise<void> {
       });
   });
 
-  btnExportPack.addEventListener('click', () => {
+  btnOpenPackDir.addEventListener('click', () => {
     customPackError.hidden = true;
-    const pack: CustomPetPack = {
-      version: 1,
-      sprites: activePackAssets.sprites,
-      barkDataUrl: activePackAssets.barkDataUrl,
-      barkName: activePackAssets.barkName,
-      yipDataUrl: activePackAssets.yipDataUrl,
-      yawnDataUrl: activePackAssets.yawnDataUrl,
-    };
-    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+    void openPetPackDir(studioPetId);
+  });
+
+  btnReloadPack.addEventListener('click', () => {
+    customPackError.hidden = true;
+    void (async () => {
+      availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+      studioPackAssets = await loadPetPackAssets(studioPetId, settings);
+      if (studioPetId === settings.activePetId) {
+        activePackAssets = studioPackAssets;
+      }
+      syncPromptDescForPack(studioPetId);
+      emitPetPackUpdated(studioPetId);
+      studioSliceFeedback.textContent = UI_STRINGS[settings.lang].studioReloadSuccess;
+      studioSliceFeedback.classList.remove('is-error');
+      studioSliceFeedback.hidden = false;
+      syncUi();
+    })();
+  });
+
+  function triggerBlobDownload(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${settings.activePetId}-pack.json`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  btnExportPack.addEventListener('click', () => {
+    customPackError.hidden = true;
+    void (async () => {
+      const safeStem = makeSafeExportFileStem(studioPetId);
+      const bytes = await exportPetPackBytes(studioPetId);
+      if (bytes && bytes.length > 0) {
+        const copy = new Uint8Array(bytes.length);
+        copy.set(bytes);
+        triggerBlobDownload(
+          new Blob([copy.buffer], { type: 'application/octet-stream' }),
+          `${safeStem}.petpack`,
+        );
+        return;
+      }
+
+      // Plain browser fallback -> legacy .json pack
+      const pack: CustomPetPack = {
+        version: 1,
+        sprites: studioPackAssets.sprites,
+        barkDataUrl: studioPackAssets.barkDataUrl,
+        barkName: studioPackAssets.barkName,
+        yipDataUrl: studioPackAssets.yipDataUrl,
+        yawnDataUrl: studioPackAssets.yawnDataUrl,
+      };
+      triggerBlobDownload(
+        new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' }),
+        `${safeStem}.json`,
+      );
+    })();
   });
 
   btnImportPack.addEventListener('click', () => {
@@ -3129,16 +3284,41 @@ async function initSettingsWindow(): Promise<void> {
     customPackInput.value = '';
     if (!file) return;
 
-    const maxJsonBytes = 20 * 1024 * 1024;
-    if (file.size > maxJsonBytes) {
+    const maxPackBytes = 25 * 1024 * 1024;
+    if (file.size > maxPackBytes) {
       customPackError.textContent = UI_STRINGS[settings.lang].customPackError;
       customPackError.hidden = false;
       return;
     }
 
     void file
-      .text()
-      .then(async (rawText) => {
+      .arrayBuffer()
+      .then(async (buffer) => {
+        const bytes = new Uint8Array(buffer);
+        const isZipBinary = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+
+        if (isZipBinary) {
+          if (!isTauri()) {
+            customPackError.textContent = UI_STRINGS[settings.lang].studioImportBrowserError;
+            customPackError.hidden = false;
+            return;
+          }
+          const imported = await importPetPackBytes(bytes);
+          availablePacks = await listPetPacks(UI_STRINGS[settings.lang].packDefaultName);
+          studioPetId = imported.id;
+          syncPromptDescForPack(imported.id);
+          studioPackAssets = await loadPetPackAssets(imported.id, settings);
+          if (studioPetId === settings.activePetId) {
+            activePackAssets = studioPackAssets;
+          }
+          customPackError.hidden = true;
+          emitPetPackUpdated(imported.id);
+          persistAndSync();
+          return;
+        }
+
+        // Legacy JSON importer
+        const rawText = new TextDecoder().decode(bytes);
         const parsed = JSON.parse(rawText) as Record<string, unknown>;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('Invalid JSON pack');
@@ -3150,19 +3330,19 @@ async function initSettingsWindow(): Promise<void> {
         const nextBark =
           'barkDataUrl' in parsed
             ? (parsed.barkDataUrl as string | null)
-            : activePackAssets.barkDataUrl;
+            : studioPackAssets.barkDataUrl;
         const nextBarkName =
           'barkName' in parsed
             ? (parsed.barkName as string | null)
-            : activePackAssets.barkName;
+            : studioPackAssets.barkName;
         const nextYip =
           'yipDataUrl' in parsed
             ? (parsed.yipDataUrl as string | null)
-            : activePackAssets.yipDataUrl;
+            : studioPackAssets.yipDataUrl;
         const nextYawn =
           'yawnDataUrl' in parsed
             ? (parsed.yawnDataUrl as string | null)
-            : activePackAssets.yawnDataUrl;
+            : studioPackAssets.yawnDataUrl;
 
         const cleaned = clampSettings({
           ...settings,
@@ -3186,7 +3366,7 @@ async function initSettingsWindow(): Promise<void> {
         const nextSettingsSprites: Record<string, string> = {};
         for (const [key, dataUrl] of Object.entries(cleaned.customSprites)) {
           const { storedInBackend } = await savePetSpriteFile(
-            settings.activePetId,
+            studioPetId,
             key,
             dataUrl,
           );
@@ -3195,34 +3375,37 @@ async function initSettingsWindow(): Promise<void> {
           }
         }
         const barkRes = await savePetSoundFile(
-          settings.activePetId,
+          studioPetId,
           'bark',
           cleaned.customSoundDataUrl,
           cleaned.customSoundName,
         );
         const yipRes = await savePetSoundFile(
-          settings.activePetId,
+          studioPetId,
           'yip',
           cleaned.customYipDataUrl,
           null,
         );
         const yawnRes = await savePetSoundFile(
-          settings.activePetId,
+          studioPetId,
           'yawn',
           cleaned.customYawnDataUrl,
           null,
         );
 
-        activePackAssets = {
+        studioPackAssets = {
           sprites: cleaned.customSprites,
           barkDataUrl: cleaned.customSoundDataUrl,
           barkName: cleaned.customSoundName,
           yipDataUrl: cleaned.customYipDataUrl,
           yawnDataUrl: cleaned.customYawnDataUrl,
         };
-        applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
+        if (studioPetId === settings.activePetId) {
+          activePackAssets = studioPackAssets;
+        }
+        applyPackAssetsToRuntime(studioPetId, studioPackAssets);
 
-        if (settings.activePetId === BUILTIN_PET_ID) {
+        if (studioPetId === BUILTIN_PET_ID) {
           settings.customSprites = nextSettingsSprites;
           settings.customSoundDataUrl = barkRes.storedInBackend
             ? null
@@ -3237,7 +3420,7 @@ async function initSettingsWindow(): Promise<void> {
             ? null
             : cleaned.customYawnDataUrl;
         }
-        emitPetPackUpdated(settings.activePetId);
+        emitPetPackUpdated(studioPetId);
         persistAndSync();
       })
       .catch(() => {
@@ -3250,29 +3433,26 @@ async function initSettingsWindow(): Promise<void> {
     customPackError.hidden = true;
     customActionAudioError.hidden = true;
     studioSliceFeedback.hidden = true;
-    const keysToDelete = Object.keys(activePackAssets.sprites);
-    void Promise.all([
-      ...keysToDelete.map((k) => deletePetSpriteFile(settings.activePetId, k)),
-      savePetSoundFile(settings.activePetId, 'bark', null, null),
-      savePetSoundFile(settings.activePetId, 'yip', null, null),
-      savePetSoundFile(settings.activePetId, 'yawn', null, null),
-    ]).then(() => {
-      activePackAssets = {
+    void resetPetPackOverrides(studioPetId).then(() => {
+      studioPackAssets = {
         sprites: {},
         barkDataUrl: null,
         barkName: null,
         yipDataUrl: null,
         yawnDataUrl: null,
       };
-      applyPackAssetsToRuntime(settings.activePetId, activePackAssets);
-      if (settings.activePetId === BUILTIN_PET_ID) {
+      if (studioPetId === settings.activePetId) {
+        activePackAssets = studioPackAssets;
+      }
+      applyPackAssetsToRuntime(studioPetId, studioPackAssets);
+      if (studioPetId === BUILTIN_PET_ID) {
         settings.customSprites = {};
         settings.customSoundDataUrl = null;
         settings.customSoundName = null;
         settings.customYipDataUrl = null;
         settings.customYawnDataUrl = null;
       }
-      emitPetPackUpdated(settings.activePetId);
+      emitPetPackUpdated(studioPetId);
       persistAndSync();
     });
   });
@@ -3287,7 +3467,7 @@ async function initSettingsWindow(): Promise<void> {
   syncUi();
 
   let lastTs = performance.now();
-  let tricksElapsedMs = 0;
+  let studioElapsedMs = 0;
   let lastStatusText = '';
 
   function tickSettingsWindow(now: number): void {
@@ -3336,63 +3516,38 @@ async function initSettingsWindow(): Promise<void> {
           previewStatus.textContent = statusStr;
         }
       }
-    } else if (activeTab === 'tricks') {
-      // Tab 2: Tricks (lazy-rendered ONLY while active! Fix Bug A: honor lastPetRenderMode in 'normal')
-      if (tricksPlaying) {
-        tricksElapsedMs += dtMs;
-      }
-      const stageCtx = prepareHiDpiCanvas(tricksStage, 300);
-      const dirMeta = DIR_BY_ID[tricksDir];
-      const effectiveTricksMode =
-        settings.cursorMode === 'normal' ? lastPetRenderMode : settings.cursorMode;
-      if (effectiveTricksMode === 'illustrated') {
-        renderSpritePomeranian(stageCtx, {
-          action: tricksAction,
-          direction: tricksDir,
-          yawRad: (dirMeta.yawDeg * Math.PI) / 180,
-          timeMs: tricksElapsedMs,
-          sizePx: 300,
-          darkSurface: false,
-          showBubbles: settings.showBubbles,
-          petPackId: settings.activePetId,
-        });
-      } else {
-        const cyc = ACTION_CYCLE_MS[tricksAction];
-        const pose = sampleBonePose(tricksAction, (tricksElapsedMs % cyc) / cyc);
+    } else if (activeTab === 'custom') {
+      // Tab 2: Pet Studio (Unified 2D/3D Stage + 8-Direction Angle Preview)
+      studioElapsedMs += dtMs;
+      const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction) ?? STUDIO_ACTIONS[0];
+      const stageCtx = prepareHiDpiCanvas(customStageCanvas, 136, 136);
+      const dirMeta = DIR_BY_ID[studioDir];
+      if (studioRenderMode === 'smooth3d') {
+        const cyc = ACTION_CYCLE_MS[def.renderAction];
+        const pose = sampleBonePose(def.renderAction, (studioElapsedMs % cyc) / cyc);
         renderBonePlusPomeranian(stageCtx, {
           pose,
           config: ENGINE_BONE_CONFIG,
           yawDeg: dirMeta.yawDeg,
-          sizePx: 300,
+          sizePx: 136,
           darkSurface: false,
-          showBones: tricksShowBones,
+          showBones: studioShowBones,
           showBubbles: settings.showBubbles,
         });
+      } else {
+        renderSpritePomeranian(stageCtx, {
+          action: def.renderAction,
+          direction: studioDir,
+          yawRad: (dirMeta.yawDeg * Math.PI) / 180,
+          timeMs: studioElapsedMs,
+          sizePx: 136,
+          darkSurface: false,
+          showBubbles: settings.showBubbles,
+          poseHint: def.poseHint,
+          climbSide: def.climbSide,
+          petPackId: studioPetId,
+        });
       }
-    } else if (activeTab === 'custom') {
-      // Tab 3: Custom Pet Action Studio (single active 60 FPS animated stage)
-      tricksElapsedMs += dtMs;
-      const def = STUDIO_ACTION_BY_ID.get(studioSelectedAction) ?? STUDIO_ACTIONS[0];
-      const stageCtx = prepareHiDpiCanvas(customStageCanvas, 116, 116);
-      let dir: SpriteDirection = 'se';
-      if (def.id === 'run' || def.id === 'climb') {
-        dir = 'e';
-      } else if (def.id === 'sit') {
-        const sitDirs: readonly SpriteDirection[] = ['se', 's', 'e'];
-        dir = sitDirs[Math.floor((tricksElapsedMs / 1500) % sitDirs.length)];
-      }
-      renderSpritePomeranian(stageCtx, {
-        action: def.renderAction,
-        direction: dir,
-        yawRad: (DIR_BY_ID[dir].yawDeg * Math.PI) / 180,
-        timeMs: tricksElapsedMs,
-        sizePx: 116,
-        darkSurface: false,
-        showBubbles: settings.showBubbles,
-        poseHint: def.poseHint,
-        climbSide: def.climbSide,
-        petPackId: settings.activePetId,
-      });
     }
 
     requestAnimationFrame(tickSettingsWindow);

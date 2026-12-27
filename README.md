@@ -15,9 +15,10 @@ A lightweight desktop companion featuring a Black & Tan Pomeranian that follows 
   - **On-Pet Right-Click Menu:** Right-click directly on your pup in Glove mode to pet, bark, switch tools, toggle modes, open Settings, or hide the pet.
   - **Break & Water Reminder:** Optional periodic desktop nudge reminding you to take a water and eye break.
 - **Multi-Pet Squad (1–5 Pets):** Run up to 5 companions on screen at once in **2D Pup** mode, each with its own pet pack, size, and **Wander** / **Follow Cursor** behavior.
-- **Custom Pet Studio & Managed Pet Packs:** Create, switch, and delete local **Pet Packs** stored on disk, customize poses with a **Built-in AI Prompt** and pure-JS **`1×3` / `1×2` Sprite Sheet Auto-Slicer** (transparent background removal + auto-centering), attach custom audio (`.mp3`, `.wav`, `.ogg`, up to 1.5 MB), and import/export **`.json` Pet Packs** offline.
+- **Unified 2-Tab Interface (`Settings` & `Pet Studio`):** Configure your companion in **Settings** with a live interactive preview, and inspect or customize every 2D/3D pose, 8-direction angle, and action in **Pet Studio**.
+- **Custom Pet Studio & Managed Pet Packs:** Create, switch, rename, and delete local **Pet Packs** stored on disk (or click **Open Folder** to browse pack files directly), customize poses with a **Built-in AI Prompt** and pure-JS **`1×3` / `1×2` Sprite Sheet Auto-Slicer** (transparent background removal + auto-centering), attach custom audio (`.mp3`, `.wav`, `.ogg`, up to 1.5 MB), and import/export zero-dependency **`.petpack` ZIP** archives offline.
 - **Sound Frequency & Per-Action Audio:** Adjust overall bark/sfx frequency (**Off / Low / Normal / High**) and toggle individual action sounds independently.
-- **16 Playful Actions & Tricks:** Sit, walk, run, spin, barrel roll, left/right/both paws, bark, pant, stretch, lie down, sleep, wake up, loading spin, and idle reactions—all inspectable in the interactive **Tricks** viewer.
+- **Playful Actions & Tricks:** Sit, walk, run, spin, barrel roll, left/right/both paws, bark, pant, stretch, lie down, sleep, wake up, loading spin, window perch/climb, and idle reactions—all inspectable across 8 angles in **Pet Studio**.
 - **Global Hotkeys & Controls:**
   - `Cmd/Ctrl + Shift + P` — Toggle pet on/off
   - `Cmd/Ctrl + Shift + M` — Switch between Follow Cursor and Desktop Wander

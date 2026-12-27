@@ -21,9 +21,8 @@
         </div>
 
         <nav class="segmented seg-tabs" role="tablist" aria-label="Views">
-          <button type="button" id="tab-btn-settings" class="seg-btn is-active" role="tab" aria-selected="true" data-tab="settings">Cài đặt</button>
-          <button type="button" id="tab-btn-tricks" class="seg-btn" role="tab" aria-selected="false" data-tab="tricks">Hành động</button>
-          <button type="button" id="tab-custom" class="seg-btn" role="tab" aria-selected="false" data-tab="custom">Tùy biến Pet</button>
+          <button type="button" id="tab-settings" class="seg-btn is-active" role="tab" aria-selected="true" data-tab="settings">Cài đặt</button>
+          <button type="button" id="tab-custom" class="seg-btn" role="tab" aria-selected="false" data-tab="custom">Thú cưng</button>
         </nav>
 
         <div class="segmented" role="group" aria-label="Language">
@@ -252,33 +251,6 @@
               </div>
               <input id="rng-volume" class="range-input" type="range" min="0" max="300" step="5" value="150" />
             </div>
-
-            <div id="row-custom-sound" class="custom-sound-block">
-              <div class="setting-row custom-sound-row">
-                <span id="txt-custom-sound" class="row-label">Âm thanh sủa riêng</span>
-                <div class="custom-sound-controls">
-                  <input
-                    id="customSoundInput"
-                    type="file"
-                    accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a"
-                    hidden
-                  />
-                  <button type="button" id="btn-choose-sound" class="mini-btn">Chọn file âm thanh</button>
-                  <span id="custom-sound-name" class="sound-pill is-default">Mặc định</span>
-                  <button
-                    type="button"
-                    id="btn-reset-sound"
-                    class="mini-btn mini-btn-icon"
-                    title="Mặc định"
-                    aria-label="Mặc định"
-                    hidden
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-              <p id="custom-sound-error" class="inline-error" hidden>File tối đa 1.5 MB (.mp3, .wav, .ogg)</p>
-            </div>
           </section>
 
           <!-- Card 4: Pet Squad -->
@@ -286,6 +258,13 @@
             <div class="squad-head">
               <h2 id="txt-sec-squad" class="card-title">Đàn thú cưng</h2>
               <button type="button" id="btn-add-extra-pet" class="mini-btn">+ Thêm bé chơi cùng</button>
+            </div>
+            <div id="squad-primary-row" class="squad-row squad-primary-row">
+              <div class="squad-primary-main">
+                <span id="txt-squad-primary-badge" class="studio-group-tag">Bé chính</span>
+                <select id="sel-primary-pack" class="select-input squad-pack-select" aria-label="Main Pet Pack"></select>
+              </div>
+              <button type="button" id="btn-edit-primary-pet" class="mini-btn">✏️ Sửa</button>
             </div>
             <p id="squad-3d-hint" class="toy-hint" hidden>Đàn thú cưng chỉ hoạt động ở chế độ Cún 2D để giữ 60 FPS mượt mà.</p>
             <p id="squad-empty-hint" class="toy-hint">Chưa có bé phụ nào — bấm "+ Thêm bé chơi cùng" để nuôi tối đa 5 bé trên màn hình.</p>
@@ -337,57 +316,20 @@
         </aside>
       </main>
 
-      <!-- Tab 2: Tricks (Lazy-Rendered ONLY when active) -->
-      <section id="view-tricks" class="tricks-layout" hidden>
-        <div class="card tricks-card">
-          <div class="tricks-top">
-            <div>
-              <h2 id="txt-tricks-title" class="card-title">16 Hành động của Cún</h2>
-              <p id="txt-tricks-hint" class="preview-hint">Chọn một động tác và hướng nhìn để xem chi tiết từng góc</p>
-            </div>
-
-            <div class="tricks-toolbar">
-              <div class="compass-strip" role="group" aria-label="Compass direction">
-                <button type="button" class="snap-btn" data-dir="nw">↖</button>
-                <button type="button" class="snap-btn" data-dir="n">↑</button>
-                <button type="button" class="snap-btn" data-dir="ne">↗</button>
-                <button type="button" class="snap-btn" data-dir="w">←</button>
-                <button type="button" class="snap-btn" data-dir="e">→</button>
-                <button type="button" class="snap-btn" data-dir="sw">↙</button>
-                <button type="button" class="snap-btn" data-dir="s">↓</button>
-                <button type="button" class="snap-btn is-active" data-dir="se">↘</button>
-              </div>
-
-              <button type="button" id="btn-tricks-play" class="mini-btn is-active">❚❚ Đang phát</button>
-              <button type="button" id="btn-tricks-bones" class="mini-btn">Hiện khung xương</button>
-            </div>
-          </div>
-
-          <div class="tricks-body">
-            <div class="tricks-stage-box">
-              <canvas id="tricks-stage" width="320" height="320" aria-label="Trick stage preview"></canvas>
-              <div class="tricks-stage-footer">
-                <span id="tricks-active-label" class="status-badge">Chạy nhảy · SE (45°)</span>
-              </div>
-            </div>
-
-            <div id="tricks-grid" class="tricks-grid" role="group" aria-label="16 Pomeranian tricks"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tab 3: Custom Pet Action Studio -->
+      <!-- Tab 2: Pet Studio (Unified Character & Action Viewer + Editor) -->
       <section id="panel-custom" class="custom-layout" hidden>
         <div class="card custom-card">
           <div class="custom-top">
             <div>
-              <h2 id="txt-custom-title" class="card-title">Tùy biến Pet</h2>
-              <p id="txt-custom-intro" class="preview-hint">Chọn từng hành động để xem chuyển động trực tiếp, thay khung ảnh hoặc âm thanh riêng</p>
+              <h2 id="txt-custom-title" class="card-title">Thú cưng</h2>
+              <p id="txt-custom-intro" class="preview-hint">Xem mọi góc nhìn 2D/3D, tùy biến khung ảnh, âm thanh hoặc nhập/xuất gói .petpack</p>
             </div>
             <div class="custom-actions">
-              <input id="custom-pack-input" type="file" accept="application/json,.json" hidden />
-              <button type="button" id="btn-import-pack" class="mini-btn">Nhập .json</button>
-              <button type="button" id="btn-export-pack" class="mini-btn">Xuất .json</button>
+              <input id="custom-pack-input" type="file" accept=".petpack,.zip,application/zip,application/json,.json" hidden />
+              <button type="button" id="btn-import-pack" class="mini-btn">Nhập .petpack</button>
+              <button type="button" id="btn-export-pack" class="mini-btn">Xuất .petpack</button>
+              <button type="button" id="btn-open-pack-dir" class="mini-btn" hidden>Mở thư mục</button>
+              <button type="button" id="btn-reload-pack" class="mini-btn">Tải lại</button>
               <button type="button" id="btn-reset-all-custom" class="mini-btn mini-btn-danger">Khôi phục</button>
             </div>
           </div>
@@ -398,8 +340,10 @@
               <label id="txt-pack-bar-label" class="row-label" for="sel-pet-pack">Bộ Pet đang sửa</label>
               <div class="pack-controls">
                 <select id="sel-pet-pack" class="select-input"></select>
-                <button type="button" id="btn-create-pet-pack" class="mini-btn">+ Tạo Pet mới</button>
-                <button type="button" id="btn-delete-pet-pack" class="mini-btn mini-btn-danger" hidden>Xóa Pet</button>
+                <button type="button" id="btn-create-pet-pack" class="mini-btn">+ Mới</button>
+                <button type="button" id="btn-rename-pet-pack" class="mini-btn">Đổi tên</button>
+                <button type="button" id="btn-use-as-primary" class="mini-btn" hidden>Đặt làm Bé chính</button>
+                <button type="button" id="btn-delete-pet-pack" class="mini-btn mini-btn-danger" hidden>Xóa</button>
               </div>
             </div>
             <div id="create-pet-inline" class="create-pet-inline" hidden>
@@ -407,36 +351,42 @@
               <button type="button" id="btn-confirm-create-pet" class="mini-btn is-active">Tạo</button>
               <button type="button" id="btn-cancel-create-pet" class="mini-btn">Huỷ</button>
             </div>
+            <div id="rename-pet-inline" class="create-pet-inline" hidden>
+              <input id="inp-rename-pet-name" class="studio-search create-pet-input" type="text" maxlength="40" placeholder="Tên thú cưng mới..." />
+              <input id="inp-rename-pet-species" class="studio-search pack-prompt-input" type="text" maxlength="120" placeholder="Mô tả ngắn cho Prompt AI..." />
+              <button type="button" id="btn-confirm-rename-pet" class="mini-btn is-active">Lưu</button>
+              <button type="button" id="btn-cancel-rename-pet" class="mini-btn">Huỷ</button>
+            </div>
             <div class="pack-prompt-row">
               <label id="txt-prompt-desc-label" class="row-label" for="inp-pet-prompt-desc">Mô tả Pet cho Prompt AI</label>
               <input id="inp-pet-prompt-desc" class="studio-search pack-prompt-input" type="text" maxlength="120" value="Black &amp; Tan Pomeranian chibi dog" />
             </div>
           </div>
 
-          <div class="studio-toolbar">
-            <div id="custom-group-pills" class="segmented studio-group-pills" role="group" aria-label="Action groups">
-              <button type="button" class="seg-btn is-active" data-studio-group="all">Tất cả</button>
-              <button type="button" class="seg-btn" data-studio-group="move">Di chuyển</button>
-              <button type="button" class="seg-btn" data-studio-group="rest">Nghỉ ngơi</button>
-              <button type="button" class="seg-btn" data-studio-group="interact">Tương tác</button>
-              <button type="button" class="seg-btn" data-studio-group="wander">Tự chơi</button>
-            </div>
-            <input
-              id="custom-search"
-              class="studio-search"
-              type="search"
-              placeholder="Tìm hành động..."
-              aria-label="Search actions"
-            />
-          </div>
-
           <p id="custom-pack-error" class="inline-error custom-pack-error" hidden></p>
 
-          <!-- Active Action Inspector -->
+          <!-- Unified Stage Inspector -->
           <div id="custom-inspector" class="studio-inspector">
             <div class="studio-stage-col">
+              <div class="studio-stage-mode-row">
+                <div id="seg-studio-render" class="segmented seg-2" role="group" aria-label="Stage render mode">
+                  <button type="button" id="btn-studio-2d" class="seg-btn is-active" data-studio-render="illustrated">2D</button>
+                  <button type="button" id="btn-studio-3d" class="seg-btn" data-studio-render="smooth3d">3D</button>
+                </div>
+                <button type="button" id="btn-studio-bones" class="mini-btn" aria-pressed="false" hidden>Xương 3D</button>
+              </div>
               <div class="studio-stage-box">
-                <canvas id="custom-stage-canvas" width="116" height="116" aria-label="Action preview"></canvas>
+                <canvas id="custom-stage-canvas" width="136" height="136" aria-label="Action preview"></canvas>
+              </div>
+              <div id="studio-angle-bar" class="studio-angle-bar" role="group" aria-label="8-direction angle">
+                <button type="button" class="angle-pill" data-studio-dir="e">E</button>
+                <button type="button" class="angle-pill is-active" data-studio-dir="se">SE</button>
+                <button type="button" class="angle-pill" data-studio-dir="s">S</button>
+                <button type="button" class="angle-pill" data-studio-dir="sw">SW</button>
+                <button type="button" class="angle-pill" data-studio-dir="w">W</button>
+                <button type="button" class="angle-pill" data-studio-dir="nw">NW</button>
+                <button type="button" class="angle-pill" data-studio-dir="n">N</button>
+                <button type="button" class="angle-pill" data-studio-dir="ne">NE</button>
               </div>
               <div class="studio-stage-nav">
                 <button type="button" id="btn-action-prev" class="mini-btn mini-btn-icon" aria-label="Previous action">‹</button>
@@ -455,6 +405,7 @@
                 <span id="studio-status-badge" class="studio-status-badge is-ready">Đủ ảnh gốc</span>
               </div>
               <p id="studio-action-recipe" class="studio-recipe">Lặp 3 khung 1→2→3→2 khi chạy nhảy và đi bộ</p>
+              <p id="studio-3d-slots-note" class="toy-hint" hidden>Đang xem Cún 3D — khung ảnh bên dưới áp dụng cho chế độ Cún 2D.</p>
 
               <div class="studio-action-tools">
                 <input id="custom-sheet-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
@@ -487,6 +438,23 @@
                 <p id="custom-action-audio-error" class="inline-error" hidden></p>
               </div>
             </div>
+          </div>
+
+          <div class="studio-toolbar">
+            <div id="custom-group-pills" class="segmented studio-group-pills" role="group" aria-label="Action groups">
+              <button type="button" class="seg-btn is-active" data-studio-group="all">Tất cả</button>
+              <button type="button" class="seg-btn" data-studio-group="move">Di chuyển</button>
+              <button type="button" class="seg-btn" data-studio-group="rest">Nghỉ ngơi</button>
+              <button type="button" class="seg-btn" data-studio-group="interact">Tương tác</button>
+              <button type="button" class="seg-btn" data-studio-group="wander">Tự chơi</button>
+            </div>
+            <input
+              id="custom-search"
+              class="studio-search"
+              type="search"
+              placeholder="Tìm hành động..."
+              aria-label="Search actions"
+            />
           </div>
 
           <!-- Filtered Compact Action List -->

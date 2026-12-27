@@ -390,7 +390,11 @@ pub fn run() {
             pet_store::delete_pet_sprite_file,
             pet_store::save_pet_sound_file,
             pet_store::delete_pet_sound_file,
-            pet_store::reset_pet_pack_overrides
+            pet_store::reset_pet_pack_overrides,
+            pet_store::export_pet_pack_bytes,
+            pet_store::import_pet_pack_bytes,
+            pet_store::open_pet_pack_dir,
+            pet_store::rename_pet_pack
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

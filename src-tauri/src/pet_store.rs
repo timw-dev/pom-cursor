@@ -38,7 +38,9 @@ pub struct PetPackAssets {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PetManifest {
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     species: String,
 }
 
@@ -313,10 +315,11 @@ fn read_manifest(pack_dir: &Path, fallback_name: &str, fallback_species: &str) -
 
 pub fn list_pet_packs_in_dir(pets_dir: &Path) -> Vec<PetPackMeta> {
     let builtin_dir = pets_dir.join(BUILTIN_PET_ID);
+    let builtin_manifest = read_manifest(&builtin_dir, "Pom (Built-in)", "dog");
     let builtin_meta = PetPackMeta {
         id: BUILTIN_PET_ID.to_string(),
-        name: "Pom (Built-in)".to_string(),
-        species: "dog".to_string(),
+        name: builtin_manifest.name,
+        species: builtin_manifest.species,
         builtin: true,
         sprite_count: count_asset_files(&builtin_dir.join("sprites"), true),
         sound_count: count_asset_files(&builtin_dir.join("sounds"), false),
@@ -358,53 +361,67 @@ pub fn list_pet_packs_in_dir(pets_dir: &Path) -> Vec<PetPackMeta> {
     result
 }
 
-pub fn create_pet_pack_in_dir(
-    pets_dir: &Path,
-    name: String,
-    species: String,
-) -> Result<PetPackMeta, String> {
+fn allocate_pet_pack_id(pets_dir: &Path) -> Result<String, String> {
+    let base_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    for offset in 0..1000u128 {
+        let candidate = format!("pet-{}", base_ms + offset);
+        if sanitize_id(&candidate).is_some() && !pets_dir.join(&candidate).exists() {
+            return Ok(candidate);
+        }
+    }
+    Err("Failed to allocate unique pet pack id".to_string())
+}
+
+fn sanitize_manifest_fields(
+    name: &str,
+    species: &str,
+    default_species: &str,
+) -> Result<(String, String), String> {
     let clean_name: String = name.trim().chars().take(60).collect();
     if clean_name.is_empty() {
         return Err("Pet name cannot be empty".to_string());
     }
     let clean_species_raw: String = species.trim().chars().take(32).collect();
     let clean_species = if clean_species_raw.is_empty() {
-        "custom".to_string()
+        default_species.to_string()
     } else {
         clean_species_raw
     };
+    Ok((clean_name, clean_species))
+}
+
+fn write_manifest(pack_dir: &Path, name: &str, species: &str) -> Result<(), String> {
+    let manifest = PetManifest {
+        name: name.to_string(),
+        species: species.to_string(),
+    };
+    let manifest_json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize manifest.json: {e}"))?;
+    fs::write(pack_dir.join("manifest.json"), manifest_json)
+        .map_err(|e| format!("Failed to write manifest.json: {e}"))
+}
+
+pub fn create_pet_pack_in_dir(
+    pets_dir: &Path,
+    name: String,
+    species: String,
+) -> Result<PetPackMeta, String> {
+    let (clean_name, clean_species) = sanitize_manifest_fields(&name, &species, "custom")?;
 
     fs::create_dir_all(pets_dir).map_err(|e| format!("Failed to create pets dir: {e}"))?;
 
-    let base_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-
-    let mut chosen_id = None;
-    for offset in 0..1000u128 {
-        let candidate = format!("pet-{}", base_ms + offset);
-        if sanitize_id(&candidate).is_some() && !pets_dir.join(&candidate).exists() {
-            chosen_id = Some(candidate);
-            break;
-        }
-    }
-    let id = chosen_id.ok_or_else(|| "Failed to allocate unique pet pack id".to_string())?;
-
+    let id = allocate_pet_pack_id(pets_dir)?;
     let pack_dir = pets_dir.join(&id);
     fs::create_dir_all(pack_dir.join("sprites"))
         .map_err(|e| format!("Failed to create sprites dir: {e}"))?;
     fs::create_dir_all(pack_dir.join("sounds"))
         .map_err(|e| format!("Failed to create sounds dir: {e}"))?;
 
-    let manifest = PetManifest {
-        name: clean_name.clone(),
-        species: clean_species.clone(),
-    };
-    let manifest_json = serde_json::to_string_pretty(&manifest)
-        .map_err(|e| format!("Failed to serialize manifest.json: {e}"))?;
-    fs::write(pack_dir.join("manifest.json"), manifest_json)
-        .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+    write_manifest(&pack_dir, &clean_name, &clean_species)?;
 
     Ok(PetPackMeta {
         id,
@@ -658,6 +675,600 @@ pub fn reset_pet_pack_overrides(app: AppHandle, pet_id: String) -> Result<(), St
     reset_pet_pack_overrides_in_dir(&dir, &pet_id)
 }
 
+const MAX_PETPACK_ZIP_BYTES: usize = 12_582_912;
+const MAX_PETPACK_ENTRIES: usize = 64;
+const MAX_PETPACK_ENTRY_BYTES: usize = 2_500_000;
+const MAX_MANIFEST_BYTES: usize = 32_768;
+
+const ZIP_LOCAL_FILE_HEADER_SIG: u32 = 0x0403_4B50;
+const ZIP_CENTRAL_DIR_SIG: u32 = 0x0201_4B50;
+const ZIP_EOCD_SIG: u32 = 0x0605_4B50;
+const ZIP_FLAG_UTF8: u16 = 0x0800;
+const ZIP_DOS_DATE_DEFAULT: u16 = 0x0021;
+
+pub fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+pub fn write_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    struct CdRecord<'a> {
+        name: &'a [u8],
+        crc: u32,
+        size: u32,
+        local_offset: u32,
+    }
+
+    let total_data: usize = entries.iter().map(|(n, d)| 76 + n.len() * 2 + d.len()).sum();
+    let mut out = Vec::with_capacity(total_data + 22);
+    let mut cd_records = Vec::with_capacity(entries.len());
+
+    for &(name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let crc = crc32_ieee(data);
+        let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+        let name_len = u16::try_from(name_bytes.len()).unwrap_or(u16::MAX);
+        let local_offset = u32::try_from(out.len()).unwrap_or(u32::MAX);
+
+        out.extend_from_slice(&ZIP_LOCAL_FILE_HEADER_SIG.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_FLAG_UTF8.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // method 0 = STORED
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_DOS_DATE_DEFAULT.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        cd_records.push(CdRecord {
+            name: name_bytes,
+            crc,
+            size,
+            local_offset,
+        });
+    }
+
+    let cd_offset = out.len() as u32;
+    for rec in &cd_records {
+        let name_len = u16::try_from(rec.name.len()).unwrap_or(u16::MAX);
+        out.extend_from_slice(&ZIP_CENTRAL_DIR_SIG.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&ZIP_FLAG_UTF8.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // method 0 = STORED
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_DOS_DATE_DEFAULT.to_le_bytes());
+        out.extend_from_slice(&rec.crc.to_le_bytes());
+        out.extend_from_slice(&rec.size.to_le_bytes());
+        out.extend_from_slice(&rec.size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&rec.local_offset.to_le_bytes());
+        out.extend_from_slice(rec.name);
+    }
+
+    let cd_size = (out.len() as u32).saturating_sub(cd_offset);
+    let count = u16::try_from(cd_records.len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&ZIP_EOCD_SIG.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+pub fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if bytes.len() > MAX_PETPACK_ZIP_BYTES {
+        return Err(format!(
+            "Pet pack archive exceeds maximum size of {} MiB",
+            MAX_PETPACK_ZIP_BYTES / (1024 * 1024)
+        ));
+    }
+    if bytes.len() < 22 {
+        return Err("Invalid ZIP archive: file is too small".to_string());
+    }
+
+    let min_eocd_pos = bytes.len().saturating_sub(22 + 65_535);
+    let mut eocd_pos = None;
+    for pos in (min_eocd_pos..=bytes.len() - 22).rev() {
+        if read_u32_le(bytes, pos) == Some(ZIP_EOCD_SIG) {
+            let comment_len = read_u16_le(bytes, pos + 20).unwrap_or(0) as usize;
+            if pos + 22 + comment_len == bytes.len() {
+                eocd_pos = Some(pos);
+                break;
+            }
+        }
+    }
+    let eocd = eocd_pos.ok_or_else(|| "Invalid ZIP archive: missing end-of-central-directory".to_string())?;
+
+    let disk_num = read_u16_le(bytes, eocd + 4).unwrap_or(0);
+    let cd_disk = read_u16_le(bytes, eocd + 6).unwrap_or(0);
+    if disk_num != 0 || cd_disk != 0 {
+        return Err("Multi-disk ZIP archives are not supported".to_string());
+    }
+
+    let entries_on_disk = read_u16_le(bytes, eocd + 8).unwrap_or(0) as usize;
+    let total_entries = read_u16_le(bytes, eocd + 10).unwrap_or(0) as usize;
+    if entries_on_disk != total_entries {
+        return Err("Corrupted ZIP central directory entry count".to_string());
+    }
+    if total_entries > MAX_PETPACK_ENTRIES {
+        return Err(format!(
+            "Pet pack archive has too many entries ({total_entries} > {MAX_PETPACK_ENTRIES})"
+        ));
+    }
+
+    let cd_size = read_u32_le(bytes, eocd + 12).unwrap_or(0) as usize;
+    let cd_offset = read_u32_le(bytes, eocd + 16).unwrap_or(0) as usize;
+    let cd_end = cd_offset
+        .checked_add(cd_size)
+        .ok_or_else(|| "Invalid ZIP central directory bounds".to_string())?;
+    if cd_end > eocd {
+        return Err("Invalid ZIP central directory bounds".to_string());
+    }
+
+    let mut result = Vec::with_capacity(total_entries);
+    let mut cursor = cd_offset;
+
+    for _ in 0..total_entries {
+        if cursor + 46 > cd_end {
+            return Err("Truncated ZIP central directory record".to_string());
+        }
+        if read_u32_le(bytes, cursor) != Some(ZIP_CENTRAL_DIR_SIG) {
+            return Err("Invalid ZIP central directory signature".to_string());
+        }
+
+        let flags = read_u16_le(bytes, cursor + 8).unwrap_or(0);
+        if (flags & 0x0001) != 0 {
+            return Err("Encrypted ZIP archives are not supported".to_string());
+        }
+        let method = read_u16_le(bytes, cursor + 10).unwrap_or(u16::MAX);
+        let cd_crc = read_u32_le(bytes, cursor + 16).unwrap_or(0);
+        let comp_size = read_u32_le(bytes, cursor + 20).unwrap_or(0) as usize;
+        let uncomp_size = read_u32_le(bytes, cursor + 24).unwrap_or(0) as usize;
+        let name_len = read_u16_le(bytes, cursor + 28).unwrap_or(0) as usize;
+        let extra_len = read_u16_le(bytes, cursor + 30).unwrap_or(0) as usize;
+        let comment_len = read_u16_le(bytes, cursor + 32).unwrap_or(0) as usize;
+        let local_offset = read_u32_le(bytes, cursor + 42).unwrap_or(0) as usize;
+
+        let name_start = cursor + 46;
+        let next_cursor = name_start
+            .checked_add(name_len)
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
+            .ok_or_else(|| "Invalid ZIP entry header size".to_string())?;
+        if next_cursor > cd_end {
+            return Err("Truncated ZIP entry metadata".to_string());
+        }
+
+        let name = std::str::from_utf8(&bytes[name_start..name_start + name_len])
+            .map_err(|_| "ZIP entry path is not valid UTF-8".to_string())?
+            .to_string();
+
+        if method == 8 {
+            return Err(
+                "Compressed (DEFLATE) ZIP entries are not supported. Please use an uncompressed .petpack or zip -0 archive."
+                    .to_string(),
+            );
+        }
+        if method != 0 {
+            return Err(format!("Unsupported ZIP compression method ({method})"));
+        }
+        if comp_size != uncomp_size {
+            return Err(format!("Corrupted STORED ZIP entry size for '{name}'"));
+        }
+        if uncomp_size > MAX_PETPACK_ENTRY_BYTES {
+            return Err(format!(
+                "ZIP entry '{name}' exceeds maximum size of {MAX_PETPACK_ENTRY_BYTES} bytes"
+            ));
+        }
+
+        if local_offset + 30 > cd_offset {
+            return Err(format!("Invalid local header offset for '{name}'"));
+        }
+        if read_u32_le(bytes, local_offset) != Some(ZIP_LOCAL_FILE_HEADER_SIG) {
+            return Err(format!("Invalid local file header signature for '{name}'"));
+        }
+
+        let lfh_name_len = read_u16_le(bytes, local_offset + 26).unwrap_or(0) as usize;
+        let lfh_extra_len = read_u16_le(bytes, local_offset + 28).unwrap_or(0) as usize;
+        let data_start = local_offset
+            .checked_add(30)
+            .and_then(|v| v.checked_add(lfh_name_len))
+            .and_then(|v| v.checked_add(lfh_extra_len))
+            .ok_or_else(|| format!("Invalid local header size for '{name}'"))?;
+        let data_end = data_start
+            .checked_add(comp_size)
+            .ok_or_else(|| format!("Invalid entry payload size for '{name}'"))?;
+        if data_end > cd_offset {
+            return Err(format!("Truncated ZIP entry payload for '{name}'"));
+        }
+
+        let payload = bytes[data_start..data_end].to_vec();
+        if crc32_ieee(&payload) != cd_crc {
+            return Err(format!("CRC-32 mismatch for ZIP entry '{name}'"));
+        }
+
+        result.push((name, payload));
+        cursor = next_cursor;
+    }
+
+    Ok(result)
+}
+
+fn is_macos_finder_junk(path: &str) -> bool {
+    path == "__MACOSX"
+        || path.starts_with("__MACOSX/")
+        || path == ".DS_Store"
+        || path.ends_with("/.DS_Store")
+}
+
+fn validate_zip_entry_path(path: &str) -> Result<(), String> {
+    if path.is_empty()
+        || path.contains("..")
+        || path.starts_with('/')
+        || path.starts_with('\\')
+        || path.contains('\\')
+        || path.contains(':')
+        || path.contains('\0')
+    {
+        return Err(format!("Unsafe or invalid path in pet pack: '{path}'"));
+    }
+    Ok(())
+}
+
+fn collect_dir_zip_entries(
+    dir: &Path,
+    prefix: &str,
+    is_image: bool,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut items = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(items);
+    };
+    let max_bytes = if is_image {
+        MAX_IMAGE_BYTES
+    } else {
+        MAX_AUDIO_BYTES
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(clean_key) = sanitize_id(stem) else {
+            continue;
+        };
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let ext_lower = ext.to_ascii_lowercase();
+        if extension_to_mime(&ext_lower, is_image).is_none() {
+            continue;
+        }
+        let bytes = fs::read(&path)
+            .map_err(|e| format!("Failed to read asset '{clean_key}.{ext_lower}': {e}"))?;
+        if bytes.is_empty() || bytes.len() > max_bytes {
+            continue;
+        }
+        items.push((format!("{prefix}/{clean_key}.{ext_lower}"), bytes));
+    }
+
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(items)
+}
+
+pub fn export_pet_pack_bytes_in_dir(pets_dir: &Path, pet_id: &str) -> Result<Vec<u8>, String> {
+    let clean_id = sanitize_id(pet_id).ok_or_else(|| "Invalid pet id".to_string())?;
+    let pack_dir = pets_dir.join(&clean_id);
+    if clean_id != BUILTIN_PET_ID && !pack_dir.is_dir() {
+        return Err(format!("Pet pack '{clean_id}' not found"));
+    }
+
+    let manifest = if clean_id == BUILTIN_PET_ID {
+        read_manifest(&pack_dir, "Pom (Built-in)", "dog")
+    } else {
+        read_manifest(&pack_dir, &clean_id, "custom")
+    };
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize manifest.json: {e}"))?;
+
+    let mut owned_entries = Vec::new();
+    owned_entries.push(("manifest.json".to_string(), manifest_bytes));
+    owned_entries.extend(collect_dir_zip_entries(&pack_dir.join("sprites"), "sprites", true)?);
+    owned_entries.extend(collect_dir_zip_entries(&pack_dir.join("sounds"), "sounds", false)?);
+
+    if owned_entries.len() > MAX_PETPACK_ENTRIES {
+        return Err(format!(
+            "Pet pack has too many files ({} > {MAX_PETPACK_ENTRIES})",
+            owned_entries.len()
+        ));
+    }
+
+    let borrowed: Vec<(&str, &[u8])> = owned_entries
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let zip_bytes = write_stored_zip(&borrowed);
+    if zip_bytes.len() > MAX_PETPACK_ZIP_BYTES {
+        return Err(format!(
+            "Exported pet pack exceeds maximum archive size of {} MiB",
+            MAX_PETPACK_ZIP_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(zip_bytes)
+}
+
+pub fn import_pet_pack_bytes_in_dir(pets_dir: &Path, bytes: &[u8]) -> Result<PetPackMeta, String> {
+    let entries = read_zip_entries(bytes)?;
+
+    struct ValidatedAsset {
+        subdir: &'static str,
+        key: String,
+        ext: String,
+        data: Vec<u8>,
+    }
+
+    let mut parsed_manifest: Option<PetManifest> = None;
+    let mut assets: Vec<ValidatedAsset> = Vec::new();
+
+    for (raw_name, data) in entries {
+        validate_zip_entry_path(&raw_name)?;
+        if is_macos_finder_junk(&raw_name) {
+            continue;
+        }
+        if (raw_name == "sprites/" || raw_name == "sounds/") && data.is_empty() {
+            continue;
+        }
+
+        if raw_name == "manifest.json" {
+            if data.len() > MAX_MANIFEST_BYTES {
+                return Err(format!(
+                    "manifest.json exceeds maximum size of {MAX_MANIFEST_BYTES} bytes"
+                ));
+            }
+            let manifest = serde_json::from_slice::<PetManifest>(&data)
+                .map_err(|e| format!("Invalid manifest.json in pet pack: {e}"))?;
+            parsed_manifest = Some(manifest);
+            continue;
+        }
+
+        if let Some(file_name) = raw_name.strip_prefix("sprites/") {
+            if file_name.contains('/') {
+                return Err(format!("Nested sprite subdirectories are not allowed: '{raw_name}'"));
+            }
+            let (stem, ext) = file_name
+                .rsplit_once('.')
+                .ok_or_else(|| format!("Sprite entry missing extension: '{raw_name}'"))?;
+            let clean_key = sanitize_id(stem)
+                .ok_or_else(|| format!("Invalid sprite filename key: '{raw_name}'"))?;
+            let ext_lower = ext.to_ascii_lowercase();
+            if !IMAGE_EXTENSIONS.contains(&ext_lower.as_str()) {
+                return Err(format!("Disallowed sprite file extension: '{raw_name}'"));
+            }
+            if data.is_empty() || data.len() > MAX_IMAGE_BYTES {
+                return Err(format!(
+                    "Sprite '{raw_name}' must be between 1 and {MAX_IMAGE_BYTES} bytes"
+                ));
+            }
+            assets.push(ValidatedAsset {
+                subdir: "sprites",
+                key: clean_key,
+                ext: ext_lower,
+                data,
+            });
+            continue;
+        }
+
+        if let Some(file_name) = raw_name.strip_prefix("sounds/") {
+            if file_name.contains('/') {
+                return Err(format!("Nested sound subdirectories are not allowed: '{raw_name}'"));
+            }
+            let (stem, ext) = file_name
+                .rsplit_once('.')
+                .ok_or_else(|| format!("Sound entry missing extension: '{raw_name}'"))?;
+            let clean_key = sanitize_id(stem)
+                .ok_or_else(|| format!("Invalid sound filename key: '{raw_name}'"))?;
+            let ext_lower = ext.to_ascii_lowercase();
+            if !AUDIO_EXTENSIONS.contains(&ext_lower.as_str()) {
+                return Err(format!("Disallowed sound file extension: '{raw_name}'"));
+            }
+            if data.is_empty() || data.len() > MAX_AUDIO_BYTES {
+                return Err(format!(
+                    "Sound '{raw_name}' must be between 1 and {MAX_AUDIO_BYTES} bytes"
+                ));
+            }
+            assets.push(ValidatedAsset {
+                subdir: "sounds",
+                key: clean_key,
+                ext: ext_lower,
+                data,
+            });
+            continue;
+        }
+
+        return Err(format!("Disallowed entry in pet pack: '{raw_name}'"));
+    }
+
+    if parsed_manifest.is_none() && assets.is_empty() {
+        return Err("Pet pack archive contains no valid pet assets or manifest".to_string());
+    }
+
+    let (clean_name, clean_species) = match parsed_manifest {
+        Some(m) => {
+            let trimmed_name: String = m.name.trim().chars().take(60).collect();
+            let final_name = if trimmed_name.is_empty() {
+                "Imported Pet".to_string()
+            } else {
+                trimmed_name
+            };
+            let trimmed_species: String = m.species.trim().chars().take(32).collect();
+            let final_species = if trimmed_species.is_empty() {
+                "custom".to_string()
+            } else {
+                trimmed_species
+            };
+            (final_name, final_species)
+        }
+        None => ("Imported Pet".to_string(), "custom".to_string()),
+    };
+
+    fs::create_dir_all(pets_dir).map_err(|e| format!("Failed to create pets dir: {e}"))?;
+    let id = allocate_pet_pack_id(pets_dir)?;
+    let pack_dir = pets_dir.join(&id);
+    let sprites_dir = pack_dir.join("sprites");
+    let sounds_dir = pack_dir.join("sounds");
+    fs::create_dir_all(&sprites_dir)
+        .map_err(|e| format!("Failed to create sprites dir: {e}"))?;
+    fs::create_dir_all(&sounds_dir)
+        .map_err(|e| format!("Failed to create sounds dir: {e}"))?;
+
+    write_manifest(&pack_dir, &clean_name, &clean_species)?;
+
+    for asset in assets {
+        let (target_dir, exts) = if asset.subdir == "sprites" {
+            (&sprites_dir, IMAGE_EXTENSIONS)
+        } else {
+            (&sounds_dir, AUDIO_EXTENSIONS)
+        };
+        remove_key_variants(target_dir, &asset.key, exts)?;
+        fs::write(target_dir.join(format!("{}.{}", asset.key, asset.ext)), asset.data)
+            .map_err(|e| format!("Failed to extract {}/{}.{}: {e}", asset.subdir, asset.key, asset.ext))?;
+    }
+
+    Ok(PetPackMeta {
+        id,
+        name: clean_name,
+        species: clean_species,
+        builtin: false,
+        sprite_count: count_asset_files(&sprites_dir, true),
+        sound_count: count_asset_files(&sounds_dir, false),
+    })
+}
+
+pub fn prepare_pet_pack_dir(pets_dir: &Path, pet_id: &str) -> Result<PathBuf, String> {
+    let clean_id = sanitize_id(pet_id).ok_or_else(|| "Invalid pet id".to_string())?;
+    let pack_dir = pets_dir.join(&clean_id);
+    if clean_id != BUILTIN_PET_ID && !pack_dir.is_dir() {
+        return Err(format!("Pet pack '{clean_id}' not found"));
+    }
+    fs::create_dir_all(pack_dir.join("sprites"))
+        .map_err(|e| format!("Failed to create sprites dir: {e}"))?;
+    fs::create_dir_all(pack_dir.join("sounds"))
+        .map_err(|e| format!("Failed to create sounds dir: {e}"))?;
+    Ok(pack_dir)
+}
+
+pub fn rename_pet_pack_in_dir(
+    pets_dir: &Path,
+    pet_id: &str,
+    name: String,
+    species: String,
+) -> Result<PetPackMeta, String> {
+    let clean_id = sanitize_id(pet_id).ok_or_else(|| "Invalid pet id".to_string())?;
+    let is_builtin = clean_id == BUILTIN_PET_ID;
+    let pack_dir = pets_dir.join(&clean_id);
+    if !is_builtin && !pack_dir.is_dir() {
+        return Err(format!("Pet pack '{clean_id}' not found"));
+    }
+    fs::create_dir_all(&pack_dir)
+        .map_err(|e| format!("Failed to create pet pack dir: {e}"))?;
+
+    let default_species = if is_builtin { "dog" } else { "custom" };
+    let (clean_name, clean_species) = sanitize_manifest_fields(&name, &species, default_species)?;
+    write_manifest(&pack_dir, &clean_name, &clean_species)?;
+
+    Ok(PetPackMeta {
+        id: clean_id,
+        name: clean_name,
+        species: clean_species,
+        builtin: is_builtin,
+        sprite_count: count_asset_files(&pack_dir.join("sprites"), true),
+        sound_count: count_asset_files(&pack_dir.join("sounds"), false),
+    })
+}
+
+#[tauri::command]
+pub fn export_pet_pack_bytes(app: AppHandle, pet_id: String) -> Result<Vec<u8>, String> {
+    let dir = pets_root_dir(&app)?;
+    export_pet_pack_bytes_in_dir(&dir, &pet_id)
+}
+
+#[tauri::command]
+pub fn import_pet_pack_bytes(app: AppHandle, bytes: Vec<u8>) -> Result<PetPackMeta, String> {
+    let dir = pets_root_dir(&app)?;
+    import_pet_pack_bytes_in_dir(&dir, &bytes)
+}
+
+#[tauri::command]
+pub fn open_pet_pack_dir(app: AppHandle, pet_id: String) -> Result<(), String> {
+    let root = pets_root_dir(&app)?;
+    let dir = prepare_pet_pack_dir(&root, &pet_id)?;
+
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+
+    #[cfg(windows)]
+    std::process::Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    std::process::Command::new("xdg-open")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_pet_pack(
+    app: AppHandle,
+    pet_id: String,
+    name: String,
+    species: String,
+) -> Result<PetPackMeta, String> {
+    let dir = pets_root_dir(&app)?;
+    rename_pet_pack_in_dir(&dir, &pet_id, name, species)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -873,5 +1484,182 @@ mod tests {
         // Delete custom pack
         delete_pet_pack_in_dir(pets_dir, &created.id).expect("delete custom pack");
         assert!(load_pet_pack_assets_in_dir(pets_dir, &created.id).is_err());
+    }
+
+    #[test]
+    fn petpack_zip_export_import_roundtrip_preserves_sprites_and_sounds() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+
+        let tmp = TempDir::new("zip_roundtrip");
+        let pets_dir = &tmp.path;
+
+        let created = create_pet_pack_in_dir(
+            pets_dir,
+            "Shiba".to_string(),
+            "fox-dog".to_string(),
+        )
+        .expect("create pack");
+
+        let png_bytes = b"\x89PNG\r\n\x1a\nshiba_idle";
+        let png_url = format!("data:image/png;base64,{}", base64_encode(png_bytes));
+        save_pet_sprite_file_in_dir(pets_dir, &created.id, "idle_0", &png_url)
+            .expect("save sprite");
+
+        let wav_bytes = b"RIFF0000WAVEfmt ";
+        let wav_url = format!("data:audio/wav;base64,{}", base64_encode(wav_bytes));
+        save_pet_sound_file_in_dir(pets_dir, &created.id, "bark", &wav_url)
+            .expect("save sound");
+
+        let zip_bytes = export_pet_pack_bytes_in_dir(pets_dir, &created.id).expect("export zip");
+        assert!(zip_bytes.starts_with(b"PK\x03\x04"));
+
+        let imported = import_pet_pack_bytes_in_dir(pets_dir, &zip_bytes).expect("import zip");
+        assert_ne!(imported.id, created.id);
+        assert_ne!(imported.id, BUILTIN_PET_ID);
+        assert!(!imported.builtin);
+        assert_eq!(imported.name, "Shiba");
+        assert_eq!(imported.species, "fox-dog");
+        assert_eq!(imported.sprite_count, 1);
+        assert_eq!(imported.sound_count, 1);
+
+        let imported_assets =
+            load_pet_pack_assets_in_dir(pets_dir, &imported.id).expect("load imported assets");
+        assert_eq!(imported_assets.sprites.get("idle_0"), Some(&png_url));
+        assert_eq!(imported_assets.sounds.get("bark"), Some(&wav_url));
+
+        // Exporting builtin-pom synthesizes manifest.json and imports as a separate custom pack
+        let builtin_zip =
+            export_pet_pack_bytes_in_dir(pets_dir, BUILTIN_PET_ID).expect("export builtin");
+        let imported_builtin =
+            import_pet_pack_bytes_in_dir(pets_dir, &builtin_zip).expect("import builtin zip");
+        assert_ne!(imported_builtin.id, BUILTIN_PET_ID);
+        assert!(!imported_builtin.builtin);
+        assert_eq!(imported_builtin.name, "Pom (Built-in)");
+        assert_eq!(imported_builtin.species, "dog");
+
+        // Finder junk (__MACOSX/..., .DS_Store) and directory entries are silently skipped
+        let archive_with_junk = write_stored_zip(&[
+            ("__MACOSX/._manifest.json", b"junk"),
+            (".DS_Store", b"junk"),
+            ("sprites/.DS_Store", b"junk"),
+            ("sprites/", b""),
+            ("sprites/walk_0.png", png_bytes),
+        ]);
+        let junk_imported =
+            import_pet_pack_bytes_in_dir(pets_dir, &archive_with_junk).expect("import with junk");
+        assert_eq!(junk_imported.name, "Imported Pet");
+        assert_eq!(junk_imported.species, "custom");
+        assert_eq!(junk_imported.sprite_count, 1);
+    }
+
+    #[test]
+    fn petpack_zip_rejects_zip_slip_and_disallowed_extensions() {
+        let tmp = TempDir::new("zip_security");
+        let pets_dir = &tmp.path;
+
+        let bad_cases: &[(&str, &[u8])] = &[
+            ("../evil.png", b"data"),
+            ("sprites/../../evil.png", b"data"),
+            ("/etc/passwd", b"data"),
+            ("\\windows\\evil.png", b"data"),
+            ("C:evil.png", b"data"),
+            ("sprites/a\0b.png", b"data"),
+            ("sprites/payload.exe", b"MZ"),
+            ("sprites/script.js", b"alert(1)"),
+            ("index.html", b"<script>"),
+            ("run.sh", b"#!/bin/sh"),
+            ("run.bat", b"@echo off"),
+            ("sprites/nested/idle_0.png", b"data"),
+            ("sounds/bark.exe", b"MZ"),
+            ("unknown/file.png", b"data"),
+        ];
+
+        for &(bad_path, payload) in bad_cases {
+            let zip = write_stored_zip(&[(bad_path, payload)]);
+            let err = import_pet_pack_bytes_in_dir(pets_dir, &zip)
+                .expect_err(&format!("expected rejection for {bad_path:?}"));
+            assert!(!err.is_empty());
+        }
+
+        // Verify no leftover pack directories were created on failed imports
+        let listed = list_pet_packs_in_dir(pets_dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, BUILTIN_PET_ID);
+
+        // Verify DEFLATE (method 8) returns a clear error
+        let mut deflate_zip = write_stored_zip(&[("sprites/idle_0.png", b"fake")]);
+        // Set method = 8 in Local File Header (offset 8..10) and Central Directory (found via EOCD)
+        deflate_zip[8] = 8;
+        deflate_zip[9] = 0;
+        let cd_offset = u32::from_le_bytes([
+            deflate_zip[deflate_zip.len() - 6],
+            deflate_zip[deflate_zip.len() - 5],
+            deflate_zip[deflate_zip.len() - 4],
+            deflate_zip[deflate_zip.len() - 3],
+        ]) as usize;
+        deflate_zip[cd_offset + 10] = 8;
+        deflate_zip[cd_offset + 11] = 0;
+        let deflate_err =
+            import_pet_pack_bytes_in_dir(pets_dir, &deflate_zip).expect_err("reject DEFLATE");
+        assert!(deflate_err.contains("DEFLATE"));
+    }
+
+    #[test]
+    fn rename_pet_pack_updates_manifest_without_losing_files() {
+        let tmp = TempDir::new("rename_pack");
+        let pets_dir = &tmp.path;
+
+        let created = create_pet_pack_in_dir(
+            pets_dir,
+            "Kitsune".to_string(),
+            "fox".to_string(),
+        )
+        .expect("create pack");
+
+        let png_url = format!("data:image/png;base64,{}", base64_encode(b"\x89PNG\r\n\x1a\nx"));
+        save_pet_sprite_file_in_dir(pets_dir, &created.id, "idle_0", &png_url)
+            .expect("save sprite");
+        let wav_url = format!("data:audio/wav;base64,{}", base64_encode(b"RIFFWAVE"));
+        save_pet_sound_file_in_dir(pets_dir, &created.id, "bark", &wav_url)
+            .expect("save sound");
+
+        let renamed = rename_pet_pack_in_dir(
+            pets_dir,
+            &created.id,
+            "  Nine-Tail Kitsune  ".to_string(),
+            "spirit-fox".to_string(),
+        )
+        .expect("rename custom pack");
+        assert_eq!(renamed.id, created.id);
+        assert!(!renamed.builtin);
+        assert_eq!(renamed.name, "Nine-Tail Kitsune");
+        assert_eq!(renamed.species, "spirit-fox");
+        assert_eq!(renamed.sprite_count, 1);
+        assert_eq!(renamed.sound_count, 1);
+
+        let assets = load_pet_pack_assets_in_dir(pets_dir, &created.id).expect("load assets");
+        assert_eq!(assets.sprites.get("idle_0"), Some(&png_url));
+        assert_eq!(assets.sounds.get("bark"), Some(&wav_url));
+
+        // Built-in pack supports updating species/name while keeping builtin: true
+        let renamed_builtin = rename_pet_pack_in_dir(
+            pets_dir,
+            BUILTIN_PET_ID,
+            "Pom (Built-in)".to_string(),
+            "fluffy black-tan pomeranian".to_string(),
+        )
+        .expect("rename builtin");
+        assert!(renamed_builtin.builtin);
+        assert_eq!(renamed_builtin.id, BUILTIN_PET_ID);
+        assert_eq!(renamed_builtin.species, "fluffy black-tan pomeranian");
+
+        let listed = list_pet_packs_in_dir(pets_dir);
+        let builtin_listed = listed.iter().find(|p| p.id == BUILTIN_PET_ID).unwrap();
+        assert_eq!(builtin_listed.species, "fluffy black-tan pomeranian");
+
+        // prepare_pet_pack_dir ensures sprites & sounds directories exist
+        let prepared = prepare_pet_pack_dir(pets_dir, BUILTIN_PET_ID).expect("prepare dir");
+        assert!(prepared.join("sprites").is_dir());
+        assert!(prepared.join("sounds").is_dir());
     }
 }
