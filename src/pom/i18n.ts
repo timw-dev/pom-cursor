@@ -2,6 +2,33 @@ import type { ActionId } from './boneTypes';
 
 export type Lang = 'vi' | 'en';
 
+export type StudioGroup = 'all' | 'move' | 'rest' | 'interact' | 'wander';
+export type StudioActionId =
+  | 'run'
+  | 'climb'
+  | 'roll'
+  | 'sit'
+  | 'pant'
+  | 'lieDown'
+  | 'sleep'
+  | 'wakeUp'
+  | 'stretch'
+  | 'bark'
+  | 'leftPaw'
+  | 'rightPaw'
+  | 'bothPaws'
+  | 'carried'
+  | 'fall'
+  | 'peek'
+  | 'petHappy'
+  | 'remind';
+
+export interface StudioActionCopy {
+  title: string;
+  recipe: string;
+  frameLabels: string[];
+}
+
 export interface UiStrings {
   appTitle: string;
   tabSettings: string;
@@ -99,6 +126,18 @@ export interface UiStrings {
   customImageError: string;
   customPackError: string;
   customPoseLabels: Record<string, string>;
+  studioGroups: Record<StudioGroup, string>;
+  studioSearchPlaceholder: string;
+  studioStatusReady: string;
+  studioStatusFallback: string;
+  studioStatusCustom: string;
+  studioFrameCount: (n: number) => string;
+  studioEmptyList: string;
+  studioPrevActionTitle: string;
+  studioNextActionTitle: string;
+  customBarkLabel: string;
+  customPantLabel: string;
+  studioActions: Record<StudioActionId, StudioActionCopy>;
 }
 
 export const UI_STRINGS: Record<Lang, UiStrings> = {
@@ -202,10 +241,10 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       roll: 'Lộn nhào',
     },
     customTitle: 'Tùy biến Pet',
-    customIntro: 'Thay ảnh từng tư thế hoặc nhập cả bộ để tạo chú cún của riêng bạn',
-    btnImportPack: 'Nhập bộ (.json)',
-    btnExportPack: 'Xuất bộ (.json)',
-    btnResetAllCustom: 'Đặt lại tất cả',
+    customIntro: 'Chọn từng hành động để xem chuyển động trực tiếp, thay khung ảnh hoặc âm thanh riêng',
+    btnImportPack: 'Nhập .json',
+    btnExportPack: 'Xuất .json',
+    btnResetAllCustom: 'Khôi phục',
     btnChooseImage: 'Chọn ảnh',
     btnResetPoseTitle: 'Khôi phục mặc định',
     customAudioTitle: 'Âm thanh tương tác riêng',
@@ -220,6 +259,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       run_e_1: 'Chạy bước 1',
       run_e_2: 'Chạy bước 2',
       run_e_3: 'Chạy bước 3',
+      climb_1: 'Leo bước 1',
+      climb_2: 'Leo bước 2',
       sleep: 'Ngủ say',
       stretch: 'Nằm dài',
       bark: 'Sủa vui',
@@ -235,6 +276,116 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       fall: 'Rơi lơ lửng',
       peek: 'Ngó nghiêng',
       pet_happy: 'Mừng khi vuốt ve',
+      remind: 'Nhắc nghỉ ngơi',
+    },
+    studioGroups: {
+      all: 'Tất cả',
+      move: 'Di chuyển',
+      rest: 'Nghỉ ngơi',
+      interact: 'Tương tác',
+      wander: 'Tự chơi',
+    },
+    studioSearchPlaceholder: 'Tìm hành động...',
+    studioStatusReady: 'Đủ ảnh gốc',
+    studioStatusFallback: 'Đang mượn tạm',
+    studioStatusCustom: 'Đã tùy biến',
+    studioFrameCount: (n: number) => `${n} khung`,
+    studioEmptyList: 'Không tìm thấy hành động phù hợp',
+    studioPrevActionTitle: 'Hành động trước',
+    studioNextActionTitle: 'Hành động tiếp',
+    customBarkLabel: 'Âm thanh sủa riêng',
+    customPantLabel: 'Tiếng thở nhẹ (mặc định)',
+    studioActions: {
+      run: {
+        title: 'Chạy & Đi bộ',
+        recipe: 'Lặp 3 khung 1→2→3→2 khi chạy nhảy và đi bộ',
+        frameLabels: ['Chạy 1', 'Chạy 2', 'Chạy 3'],
+      },
+      climb: {
+        title: 'Leo cạnh cửa sổ',
+        recipe: 'Bám cạnh cửa sổ cao (mượn dáng chạy nghiêng nếu chưa nạp)',
+        frameLabels: ['Leo 1', 'Leo 2'],
+      },
+      roll: {
+        title: 'Cuộn tròn lăn',
+        recipe: 'Xoay tròn quanh tâm khi cuộn chuột hoặc rơi lăn',
+        frameLabels: ['Cuộn lăn'],
+      },
+      sit: {
+        title: 'Ngồi ngoan',
+        recipe: 'Xoay đều 3 góc ngồi Đông Nam, Nam và Đông khi đứng yên',
+        frameLabels: ['Ngồi SE', 'Ngồi S', 'Ngồi E'],
+      },
+      pant: {
+        title: 'Đứng thở / Thè lưỡi',
+        recipe: 'Nhún thở nhịp nhàng kèm tiếng thở nhẹ mặc định',
+        frameLabels: ['Thè lưỡi'],
+      },
+      lieDown: {
+        title: 'Nằm nghỉ',
+        recipe: 'Nằm dài thư giãn và thở chậm trước khi ngủ',
+        frameLabels: ['Nằm dài'],
+      },
+      sleep: {
+        title: 'Ngủ',
+        recipe: 'Thở chậm thư thái kèm bong bóng Zzz khi đứng yên lâu',
+        frameLabels: ['Ngủ say'],
+      },
+      wakeUp: {
+        title: 'Thức dậy 2 nhịp',
+        recipe: 'Chuyển 2 khung Ngáp → Dụi mắt bật dậy kèm âm thanh ngáp',
+        frameLabels: ['Ngáp', 'Bật dậy'],
+      },
+      stretch: {
+        title: 'Vươn vai',
+        recipe: 'Vươn nhẹ hai chân trước khi thư giãn',
+        frameLabels: ['Vươn vai'],
+      },
+      bark: {
+        title: 'Sủa',
+        recipe: 'Bật nhảy kèm bong bóng Woof! và âm thanh sủa riêng',
+        frameLabels: ['Sủa vui'],
+      },
+      leftPaw: {
+        title: 'Giơ chân trái',
+        recipe: 'Vẫy chân trái chào khi bấm chuột trái',
+        frameLabels: ['Chân trái'],
+      },
+      rightPaw: {
+        title: 'Giơ chân phải',
+        recipe: 'Vẫy chân phải khi bấm chuột phải',
+        frameLabels: ['Chân phải'],
+      },
+      bothPaws: {
+        title: 'Chụm 2 chân',
+        recipe: 'Ngồi chụm hai chân trước nhún nhẹ khi bấm chuột giữa',
+        frameLabels: ['Chụm chân'],
+      },
+      carried: {
+        title: 'Bị bế lủng lẳng',
+        recipe: 'Đung đưa lơ lửng khi kéo bằng Găng tay (mượn giơ 2 chân nếu chưa nạp)',
+        frameLabels: ['Bị bế'],
+      },
+      fall: {
+        title: 'Rơi từ trên cao',
+        recipe: 'Nghiêng người khi rơi xuống (mượn nằm dài nếu chưa nạp)',
+        frameLabels: ['Đang rơi'],
+      },
+      peek: {
+        title: 'Nấp mép / Ngó trộm',
+        recipe: 'Ngó nghiêng từ mép màn hình (mượn ngồi chụm chân nếu chưa nạp)',
+        frameLabels: ['Ngó trộm'],
+      },
+      petHappy: {
+        title: 'Vuốt ve thích thú',
+        recipe: 'Nhún nhảy vui vẻ khi xoa đầu bằng Găng tay (mượn thè lưỡi nếu chưa nạp)',
+        frameLabels: ['Thích thú'],
+      },
+      remind: {
+        title: 'Nhắc nghỉ ngơi',
+        recipe: 'Bật dậy nhắc uống nước định kỳ (mượn giơ 2 chân / sủa nếu chưa nạp)',
+        frameLabels: ['Nhắc nghỉ'],
+      },
     },
   },
   en: {
@@ -337,9 +488,9 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       roll: 'Roll',
     },
     customTitle: 'Custom Pet',
-    customIntro: 'Swap individual pose images or import a full pack to personalize your companion',
-    btnImportPack: 'Import Pack (.json)',
-    btnExportPack: 'Export Pack (.json)',
+    customIntro: 'Inspect live actions, customize animation frames, or import/export a full pack',
+    btnImportPack: 'Import .json',
+    btnExportPack: 'Export .json',
     btnResetAllCustom: 'Reset All',
     btnChooseImage: 'Choose image',
     btnResetPoseTitle: 'Reset to default',
@@ -355,6 +506,8 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       run_e_1: 'Run Step 1',
       run_e_2: 'Run Step 2',
       run_e_3: 'Run Step 3',
+      climb_1: 'Climb Step 1',
+      climb_2: 'Climb Step 2',
       sleep: 'Sleeping',
       stretch: 'Lying Stretch',
       bark: 'Barking',
@@ -370,6 +523,116 @@ export const UI_STRINGS: Record<Lang, UiStrings> = {
       fall: 'Falling',
       peek: 'Peeking',
       pet_happy: 'Happy Petted',
+      remind: 'Break Reminder',
+    },
+    studioGroups: {
+      all: 'All',
+      move: 'Move',
+      rest: 'Rest',
+      interact: 'Interact',
+      wander: 'Wander',
+    },
+    studioSearchPlaceholder: 'Search actions...',
+    studioStatusReady: 'Ready',
+    studioStatusFallback: 'Using fallback',
+    studioStatusCustom: 'Customized',
+    studioFrameCount: (n: number) => `${n} ${n === 1 ? 'frame' : 'frames'}`,
+    studioEmptyList: 'No matching actions',
+    studioPrevActionTitle: 'Previous action',
+    studioNextActionTitle: 'Next action',
+    customBarkLabel: 'Custom bark sound',
+    customPantLabel: 'Built-in pant sound',
+    studioActions: {
+      run: {
+        title: 'Run & Walk',
+        recipe: 'Ping-pongs 3 frames 1→2→3→2 while running or walking',
+        frameLabels: ['Run 1', 'Run 2', 'Run 3'],
+      },
+      climb: {
+        title: 'Window Climb',
+        recipe: 'Climbs tall window edges (tilts run frames until uploaded)',
+        frameLabels: ['Climb 1', 'Climb 2'],
+      },
+      roll: {
+        title: 'Roll',
+        recipe: 'Spins around center on scroll wheel or tumble',
+        frameLabels: ['Roll'],
+      },
+      sit: {
+        title: 'Sit',
+        recipe: 'Cycles SE, S, and E sitting angles while resting',
+        frameLabels: ['Sit SE', 'Sit S', 'Sit E'],
+      },
+      pant: {
+        title: 'Pant & Wag',
+        recipe: 'Bouncy breathing loop with soft built-in pant audio',
+        frameLabels: ['Pant'],
+      },
+      lieDown: {
+        title: 'Lie Down',
+        recipe: 'Relaxes flat with slow breathing before sleeping',
+        frameLabels: ['Lie Down'],
+      },
+      sleep: {
+        title: 'Sleep',
+        recipe: 'Calm breathing loop with floating Zzz bubbles',
+        frameLabels: ['Sleep'],
+      },
+      wakeUp: {
+        title: 'Wake Up',
+        recipe: '2-frame Yawn → Perked hop with optional yawn audio',
+        frameLabels: ['Yawn', 'Wake Up'],
+      },
+      stretch: {
+        title: 'Stretch',
+        recipe: 'Reaches both front paws upward to stretch',
+        frameLabels: ['Stretch'],
+      },
+      bark: {
+        title: 'Bark',
+        recipe: 'Quick hop with Woof! bubble and custom bark sound',
+        frameLabels: ['Bark'],
+      },
+      leftPaw: {
+        title: 'Left Paw',
+        recipe: 'Waves left paw on left mouse click',
+        frameLabels: ['Left Paw'],
+      },
+      rightPaw: {
+        title: 'Right Paw',
+        recipe: 'Waves right paw on right mouse click',
+        frameLabels: ['Right Paw'],
+      },
+      bothPaws: {
+        title: 'Both Paws',
+        recipe: 'Neat two-paw bounce on middle mouse click',
+        frameLabels: ['Both Paws'],
+      },
+      carried: {
+        title: 'Carried',
+        recipe: 'Sways gently while dragged by Glove (falls back to both paws)',
+        frameLabels: ['Carried'],
+      },
+      fall: {
+        title: 'Falling',
+        recipe: 'Tilts downward during mid-air drop (falls back to stretch)',
+        frameLabels: ['Falling'],
+      },
+      peek: {
+        title: 'Peeking',
+        recipe: 'Peeks from screen edges (falls back to neat sit)',
+        frameLabels: ['Peeking'],
+      },
+      petHappy: {
+        title: 'Happy Petted',
+        recipe: 'Joyful hop when head-petted with Glove (falls back to pant + custom yip)',
+        frameLabels: ['Happy Petted'],
+      },
+      remind: {
+        title: 'Break Reminder',
+        recipe: 'Perks up for periodic water & eye breaks (falls back to paws/bark)',
+        frameLabels: ['Remind'],
+      },
     },
   },
 };

@@ -3,7 +3,7 @@ import type { ActionId } from './boneTypes';
 
 export type SpriteAction = ActionId;
 export type SpriteDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
-export type SpritePoseHint = 'carried' | 'fall' | 'peek' | 'petHappy';
+export type SpritePoseHint = 'carried' | 'fall' | 'peek' | 'petHappy' | 'climb' | 'remind';
 
 export interface SpriteRenderOptions {
   action: ActionId;
@@ -99,6 +99,9 @@ const PHASE4_PREVIEW_FALLBACK: Record<string, string> = {
   fall: './sprites/a3/stretch.png',
   peek: './sprites/a3/sit_neat.png',
   pet_happy: './sprites/a3/pant.png',
+  climb_1: './sprites/a3/run_e_1.png',
+  climb_2: './sprites/a3/run_e_3.png',
+  remind: './sprites/a3/paw_both.png',
 };
 
 export function setCustomSprites(map: Record<string, string>): void {
@@ -280,6 +283,60 @@ export function renderSpritePomeranian(
     scaleY = uniform;
     tiltRad = Math.sin(phase * Math.PI * 4) * 0.04;
     shadowScale = 0.85 * (1 - hop * 0.1);
+  } else if (poseHint === 'remind') {
+    const cycle = 760;
+    const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
+    const hop = Math.max(0, Math.sin(phase * Math.PI * 2));
+    spriteKey = isCustomSpriteReady('remind')
+      ? 'remind'
+      : action === 'bark'
+        ? 'bark'
+        : 'paw_both';
+    mirror = cosY < 0;
+    bounceY = -hop * 0.04 * sizePx;
+    const uniform = 0.86 * (1 + hop * 0.016);
+    scaleX = uniform;
+    scaleY = uniform;
+    tiltRad = Math.sin(phase * Math.PI * 2) * 0.04;
+    shadowScale = 0.86 * (1 - hop * 0.12);
+  } else if (poseHint === 'climb' || climbSide !== undefined) {
+    const effSide: -1 | 1 = climbSide ?? (cosY < 0 ? 1 : -1);
+    const hasClimb1 = isCustomSpriteReady('climb_1');
+    const hasClimb2 = isCustomSpriteReady('climb_2');
+
+    if (hasClimb1 || hasClimb2) {
+      const cycleMs = 420;
+      const phase = (((tEff % cycleMs) + cycleMs) % cycleMs) / cycleMs;
+      if (hasClimb1 && hasClimb2) {
+        spriteKey = phase < 0.5 ? 'climb_1' : 'climb_2';
+      } else {
+        spriteKey = hasClimb1 ? 'climb_1' : 'climb_2';
+      }
+      mirror = effSide === 1;
+      const ang = phase * Math.PI * 2;
+      bounceY = Math.sin(ang) * 0.018 * sizePx;
+      const pulse = 0.88 * (1 + Math.cos(ang * 2) * 0.012);
+      scaleX = pulse;
+      scaleY = pulse;
+      tiltRad = 0;
+      shadowScale = 0;
+    } else {
+      const cycleMs = 381;
+      const phase = (((tEff % cycleMs) + cycleMs) % cycleMs) / cycleMs;
+      const stepIdx = Math.min(3, Math.floor(phase * 4));
+      const frameNum = PING_PONG_FRAMES[stepIdx];
+      spriteKey = `run_e_${frameNum}`;
+      mirror = effSide === 1;
+
+      const ang = phase * Math.PI * 2;
+      bounceY = 0;
+      const pulse = 1 + Math.cos(ang * 2) * 0.015;
+      scaleX = pulse;
+      scaleY = pulse;
+      shadowScale = 0;
+      const baseTilt = (effSide === -1 ? -1 : 1) * Math.PI * 0.40;
+      tiltRad = baseTilt + Math.sin(ang * 2) * 0.055;
+    }
   } else if (isChewPose) {
     const cyc = ACTION_CYCLE_MS[action];
     const phase = (((tEff % cyc) + cyc) % cyc) / cyc;
@@ -291,34 +348,29 @@ export function renderSpritePomeranian(
     tiltRad = (mirror ? -1 : 1) * Math.sin(phase * Math.PI * 4) * 0.03;
     shadowScale = 0.88;
   } else if (action === 'run' || action === 'walk') {
-    const isWalk = action === 'walk' && climbSide === undefined;
+    const isWalk = action === 'walk';
     const cycleMs = isWalk ? 727 : 381;
     const phase = (((tEff % cycleMs) + cycleMs) % cycleMs) / cycleMs;
     const stepIdx = Math.min(3, Math.floor(phase * 4));
     const frameNum = PING_PONG_FRAMES[stepIdx];
     const { canon, mirror: dirMirror } = CANONICAL_MAP[activeDir];
     spriteKey = `run_${canon}_${frameNum}`;
-    mirror = climbSide !== undefined ? climbSide === 1 : dirMirror;
+    mirror = dirMirror;
     applyDirCompensation = true;
 
     const ang = phase * Math.PI * 2;
     const hop = Math.abs(Math.sin(ang));
-    bounceY = climbSide !== undefined ? 0 : -hop * sizePx * (isWalk ? 0.020 : 0.045);
+    bounceY = -hop * sizePx * (isWalk ? 0.020 : 0.045);
     // Strict uniform scale (no horizontal flattening)
     const pulse = 1 + Math.cos(ang * 2) * (isWalk ? 0.008 : 0.015);
     scaleX = pulse;
     scaleY = pulse;
-    shadowScale = climbSide !== undefined ? 0 : 1 - hop * (isWalk ? 0.10 : 0.22);
+    shadowScale = 1 - hop * (isWalk ? 0.10 : 0.22);
 
-    if (climbSide !== undefined) {
-      const baseTilt = (climbSide === -1 ? -1 : 1) * Math.PI * 0.40;
-      tiltRad = baseTilt + Math.sin(ang * 2) * 0.055;
-    } else {
-      let tiltSign = 0;
-      if (activeDir === 'e' || activeDir === 'se' || activeDir === 'ne') tiltSign = 1;
-      else if (activeDir === 'w' || activeDir === 'sw' || activeDir === 'nw') tiltSign = -1;
-      tiltRad = tiltSign * Math.sin(ang * 2) * ((isWalk ? 1.4 : 2.8) * Math.PI) / 180;
-    }
+    let tiltSign = 0;
+    if (activeDir === 'e' || activeDir === 'se' || activeDir === 'ne') tiltSign = 1;
+    else if (activeDir === 'w' || activeDir === 'sw' || activeDir === 'nw') tiltSign = -1;
+    tiltRad = tiltSign * Math.sin(ang * 2) * ((isWalk ? 1.4 : 2.8) * Math.PI) / 180;
   } else if (action === 'loading' || action === 'spin') {
     const isSpin = action === 'spin';
     const spinCycle = isSpin ? 620 : 1150;

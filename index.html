@@ -350,59 +350,86 @@
         </div>
       </section>
 
-      <!-- Tab 3: Custom Pet Studio -->
+      <!-- Tab 3: Custom Pet Action Studio -->
       <section id="panel-custom" class="custom-layout" hidden>
         <div class="card custom-card">
           <div class="custom-top">
             <div>
               <h2 id="txt-custom-title" class="card-title">Tùy biến Pet</h2>
-              <p id="txt-custom-intro" class="preview-hint">Thay ảnh từng tư thế hoặc nhập cả bộ để tạo chú cún của riêng bạn</p>
+              <p id="txt-custom-intro" class="preview-hint">Chọn từng hành động để xem chuyển động trực tiếp, thay khung ảnh hoặc âm thanh riêng</p>
             </div>
             <div class="custom-actions">
               <input id="custom-pack-input" type="file" accept="application/json,.json" hidden />
-              <button type="button" id="btn-import-pack" class="mini-btn">Nhập bộ (.json)</button>
-              <button type="button" id="btn-export-pack" class="mini-btn">Xuất bộ (.json)</button>
-              <button type="button" id="btn-reset-all-custom" class="mini-btn mini-btn-danger">Đặt lại tất cả</button>
+              <button type="button" id="btn-import-pack" class="mini-btn">Nhập .json</button>
+              <button type="button" id="btn-export-pack" class="mini-btn">Xuất .json</button>
+              <button type="button" id="btn-reset-all-custom" class="mini-btn mini-btn-danger">Khôi phục</button>
             </div>
+          </div>
+
+          <div class="studio-toolbar">
+            <div id="custom-group-pills" class="segmented studio-group-pills" role="group" aria-label="Action groups">
+              <button type="button" class="seg-btn is-active" data-studio-group="all">Tất cả</button>
+              <button type="button" class="seg-btn" data-studio-group="move">Di chuyển</button>
+              <button type="button" class="seg-btn" data-studio-group="rest">Nghỉ ngơi</button>
+              <button type="button" class="seg-btn" data-studio-group="interact">Tương tác</button>
+              <button type="button" class="seg-btn" data-studio-group="wander">Tự chơi</button>
+            </div>
+            <input
+              id="custom-search"
+              class="studio-search"
+              type="search"
+              placeholder="Tìm hành động..."
+              aria-label="Search actions"
+            />
           </div>
 
           <p id="custom-pack-error" class="inline-error custom-pack-error" hidden></p>
 
-          <input id="custom-pose-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
-          <div id="custom-pose-grid" class="custom-pose-grid" role="group" aria-label="Custom poses"></div>
-
-          <div class="custom-audio-section">
-            <h3 id="txt-custom-audio-title" class="custom-subtitle">Âm thanh tương tác riêng</h3>
-            <div class="custom-audio-grid">
-              <div class="custom-audio-card">
-                <div class="custom-audio-head">
-                  <span id="txt-custom-yip" class="row-label">Tiếng mừng / Vuốt ve</span>
-                  <span id="custom-yip-pill" class="sound-pill is-default">Mặc định</span>
-                </div>
-                <div class="custom-audio-btns">
-                  <input id="custom-yip-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
-                  <button type="button" id="btn-choose-yip" class="mini-btn">Chọn file</button>
-                  <button type="button" id="btn-test-yip" class="mini-btn">Nghe thử</button>
-                  <button type="button" id="btn-reset-yip" class="mini-btn" hidden>Mặc định</button>
-                </div>
-                <p id="custom-yip-error" class="inline-error" hidden></p>
+          <!-- Active Action Inspector -->
+          <div id="custom-inspector" class="studio-inspector">
+            <div class="studio-stage-col">
+              <div class="studio-stage-box">
+                <canvas id="custom-stage-canvas" width="116" height="116" aria-label="Action preview"></canvas>
               </div>
+              <div class="studio-stage-nav">
+                <button type="button" id="btn-action-prev" class="mini-btn mini-btn-icon" aria-label="Previous action">‹</button>
+                <span id="custom-action-counter" class="studio-counter tabular-nums">1 / 18</span>
+                <button type="button" id="btn-action-next" class="mini-btn mini-btn-icon" aria-label="Next action">›</button>
+              </div>
+              <button type="button" id="btn-custom-stage-sound" class="mini-btn studio-stage-sound-btn" hidden>Nghe thử</button>
+            </div>
 
-              <div class="custom-audio-card">
-                <div class="custom-audio-head">
-                  <span id="txt-custom-yawn" class="row-label">Tiếng ngáp</span>
-                  <span id="custom-yawn-pill" class="sound-pill is-default">Mặc định</span>
+            <div class="studio-detail-col">
+              <div class="studio-detail-head">
+                <div class="studio-title-wrap">
+                  <h3 id="studio-action-title" class="studio-action-title">Chạy &amp; Đi bộ</h3>
+                  <span id="studio-action-group-tag" class="studio-group-tag">Di chuyển</span>
                 </div>
-                <div class="custom-audio-btns">
-                  <input id="custom-yawn-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
-                  <button type="button" id="btn-choose-yawn" class="mini-btn">Chọn file</button>
-                  <button type="button" id="btn-test-yawn" class="mini-btn">Nghe thử</button>
-                  <button type="button" id="btn-reset-yawn" class="mini-btn" hidden>Mặc định</button>
+                <span id="studio-status-badge" class="studio-status-badge is-ready">Đủ ảnh gốc</span>
+              </div>
+              <p id="studio-action-recipe" class="studio-recipe">Lặp 3 khung 1→2→3→2 khi chạy nhảy và đi bộ</p>
+
+              <input id="custom-pose-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
+              <div id="custom-frame-slots" class="custom-frame-slots" role="group" aria-label="Action frame slots"></div>
+
+              <div id="custom-action-sound" class="custom-action-sound" hidden>
+                <input id="custom-action-audio-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
+                <div class="custom-action-sound-row">
+                  <span id="custom-sound-slot-label" class="row-label">Âm thanh</span>
+                  <div class="custom-action-sound-controls">
+                    <span id="custom-sound-slot-pill" class="sound-pill is-default">Mặc định</span>
+                    <button type="button" id="btn-action-audio-choose" class="mini-btn">Chọn file</button>
+                    <button type="button" id="btn-action-audio-test" class="mini-btn">Nghe thử</button>
+                    <button type="button" id="btn-action-audio-reset" class="mini-btn" hidden>Mặc định</button>
+                  </div>
                 </div>
-                <p id="custom-yawn-error" class="inline-error" hidden></p>
+                <p id="custom-action-audio-error" class="inline-error" hidden></p>
               </div>
             </div>
           </div>
+
+          <!-- Filtered Compact Action List -->
+          <div id="custom-action-list" class="custom-action-list" role="listbox" aria-label="Action catalog"></div>
         </div>
       </section>
     </div>

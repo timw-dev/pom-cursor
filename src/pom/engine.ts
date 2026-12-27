@@ -671,7 +671,7 @@ export class PomEngine {
         this.wanderPauseUntil = 0;
         const wakeAction: ActionId =
           this.action === 'sleep' || this.action === 'lieDown' ? 'stretch' : 'bark';
-        this.triggerBurst(wakeAction, 900, now);
+        this.triggerBurst(wakeAction, 900, now, 'remind');
         this.showToolToast(UI_STRINGS[settings.lang].reminderBubble, 5500, now);
         if (this.canPlaySpontaneousIdleSound(settings)) {
           playPuppyBark(
