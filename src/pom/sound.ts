@@ -11,12 +11,19 @@ let pantBuffer: AudioBuffer | null = null;
 let pantProbeDone = false;
 let pantProbeInFlight: Promise<void> | null = null;
 let lastPantTs = 0;
+let lastYipTs = 0;
+let lastYawnTs = 0;
 
 let configuredCustomDataUrl: string | null = null;
-let userSoundCacheKey: string | null = null;
-let userSoundCacheBuffer: AudioBuffer | null = null;
-let userSoundDecodeFailed = false;
-let userSoundDecodeInFlight: Promise<AudioBuffer | null> | null = null;
+
+interface UserAudioCacheEntry {
+  buffer: AudioBuffer | null;
+  failed: boolean;
+  inFlight: Promise<AudioBuffer | null> | null;
+}
+
+const userAudioCache = new Map<string, UserAudioCacheEntry>();
+const MAX_USER_AUDIO_CACHE = 8;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -227,41 +234,46 @@ async function ensureUserCustomDecoded(
   ctx: AudioContext,
   dataUrl: string,
 ): Promise<AudioBuffer | null> {
-  if (userSoundCacheKey === dataUrl) {
-    if (userSoundCacheBuffer) return userSoundCacheBuffer;
-    if (userSoundDecodeFailed) return null;
-    if (userSoundDecodeInFlight) return userSoundDecodeInFlight;
+  const existing = userAudioCache.get(dataUrl);
+  if (existing) {
+    if (existing.buffer) return existing.buffer;
+    if (existing.failed) return null;
+    if (existing.inFlight) return existing.inFlight;
   }
 
-  userSoundCacheKey = dataUrl;
-  userSoundCacheBuffer = null;
-  userSoundDecodeFailed = false;
+  if (userAudioCache.size >= MAX_USER_AUDIO_CACHE) {
+    const oldestKey = userAudioCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      userAudioCache.delete(oldestKey);
+    }
+  }
 
-  userSoundDecodeInFlight = (async () => {
+  const entry: UserAudioCacheEntry = {
+    buffer: null,
+    failed: false,
+    inFlight: null,
+  };
+  userAudioCache.set(dataUrl, entry);
+
+  entry.inFlight = (async () => {
     try {
       const arr = dataUrlToArrayBuffer(dataUrl);
       if (!arr) {
-        userSoundDecodeFailed = true;
+        entry.failed = true;
         return null;
       }
       const decoded = await ctx.decodeAudioData(arr);
-      if (userSoundCacheKey === dataUrl) {
-        userSoundCacheBuffer = decoded;
-      }
+      entry.buffer = decoded;
       return decoded;
     } catch {
-      if (userSoundCacheKey === dataUrl) {
-        userSoundDecodeFailed = true;
-      }
+      entry.failed = true;
       return null;
     } finally {
-      if (userSoundCacheKey === dataUrl) {
-        userSoundDecodeInFlight = null;
-      }
+      entry.inFlight = null;
     }
   })();
 
-  return userSoundDecodeInFlight;
+  return entry.inFlight;
 }
 
 /**
@@ -270,13 +282,6 @@ async function ensureUserCustomDecoded(
 export function setCustomSound(dataUrl: string | null): void {
   const next = isValidCustomSoundDataUrl(dataUrl) ? dataUrl : null;
   configuredCustomDataUrl = next;
-
-  if (next !== userSoundCacheKey) {
-    userSoundCacheKey = next;
-    userSoundCacheBuffer = null;
-    userSoundDecodeFailed = false;
-    userSoundDecodeInFlight = null;
-  }
 
   if (next && sharedAudioCtx) {
     void ensureUserCustomDecoded(sharedAudioCtx, next);
@@ -435,11 +440,12 @@ export function playBark(
 
     const startPlayback = () => {
       if (validCustomUrl) {
-        if (userSoundCacheKey === validCustomUrl && userSoundCacheBuffer) {
-          playDecodedBuffer(ctx, userSoundCacheBuffer, v);
+        const cached = userAudioCache.get(validCustomUrl);
+        if (cached?.buffer) {
+          playDecodedBuffer(ctx, cached.buffer, v);
           return;
         }
-        if (userSoundCacheKey === validCustomUrl && userSoundDecodeFailed) {
+        if (cached?.failed) {
           playAudioElementFallback(validCustomUrl, v, () => playBuiltInBark(ctx, v));
           return;
         }
@@ -510,6 +516,97 @@ export function playPant(volume = 1.0, bypassCooldown = false): void {
     }
 
     startPlayback();
+  } catch {
+    // Gracefully ignore audio errors
+  }
+}
+
+function playCustomAudioUrl(validCustomUrl: string, v: number, onFallback?: () => void): void {
+  const ctx = getAudioContext();
+  if (!ctx) {
+    playAudioElementFallback(validCustomUrl, v, onFallback ?? (() => {}));
+    return;
+  }
+
+  const startPlayback = () => {
+    const cached = userAudioCache.get(validCustomUrl);
+    if (cached?.buffer) {
+      playDecodedBuffer(ctx, cached.buffer, v);
+      return;
+    }
+    if (cached?.failed) {
+      playAudioElementFallback(validCustomUrl, v, onFallback ?? (() => {}));
+      return;
+    }
+    void ensureUserCustomDecoded(ctx, validCustomUrl).then((buf) => {
+      if (buf) {
+        playDecodedBuffer(ctx, buf, v);
+      } else {
+        playAudioElementFallback(validCustomUrl, v, onFallback ?? (() => {}));
+      }
+    });
+  };
+
+  if (ctx.state === 'suspended') {
+    void ctx
+      .resume()
+      .then(startPlayback)
+      .catch(() => {
+        playAudioElementFallback(validCustomUrl, v, onFallback ?? (() => {}));
+      });
+    return;
+  }
+
+  startPlayback();
+}
+
+/**
+ * Plays custom happy yip audio if set, otherwise falls back gently to puppy panting.
+ */
+export function playYip(
+  volume = 1.0,
+  customDataUrl?: string | null,
+  bypassCooldown = false,
+): void {
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (!bypassCooldown && nowMs - lastYipTs < 320) return;
+  lastYipTs = nowMs;
+
+  const v = Math.max(0, Math.min(3.0, volume));
+  if (v <= 0.005) return;
+
+  const validCustomUrl = isValidCustomSoundDataUrl(customDataUrl) ? customDataUrl : null;
+  try {
+    if (validCustomUrl) {
+      playCustomAudioUrl(validCustomUrl, v, () => playPant(v * 0.85, bypassCooldown));
+      return;
+    }
+    playPant(v * 0.85, bypassCooldown);
+  } catch {
+    // Gracefully ignore audio errors
+  }
+}
+
+/**
+ * Plays custom yawn audio on wake-up if set; otherwise silent so waking isn't jarring.
+ */
+export function playYawn(
+  volume = 1.0,
+  customDataUrl?: string | null,
+  bypassCooldown = false,
+): void {
+  const validCustomUrl = isValidCustomSoundDataUrl(customDataUrl) ? customDataUrl : null;
+  if (!validCustomUrl) return;
+
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (!bypassCooldown && nowMs - lastYawnTs < 1500) return;
+  lastYawnTs = nowMs;
+
+  const v = Math.max(0, Math.min(3.0, volume));
+  if (v <= 0.005) return;
+
+  try {
+    playCustomAudioUrl(validCustomUrl, v);
   } catch {
     // Gracefully ignore audio errors
   }

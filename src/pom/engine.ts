@@ -4,13 +4,13 @@ import type { ActionId, BonePomConfig } from './boneTypes';
 import { ACTION_CYCLE_MS } from './boneTypes';
 import { UI_STRINGS } from './i18n';
 import type { PomSettings } from './settings';
-import { playPant, playPuppyBark } from './sound';
+import { playPant, playPuppyBark, playYawn, playYip } from './sound';
 import {
   getDirCenterRad,
   renderSpritePomeranian,
   resolveDirectionWithHysteresis,
 } from './spriteRenderer';
-import type { SpriteDirection } from './spriteRenderer';
+import type { SpriteDirection, SpritePoseHint } from './spriteRenderer';
 
 export const ENGINE_BONE_CONFIG: BonePomConfig = {
   eyeStyle: 'dot',
@@ -43,6 +43,7 @@ interface BurstState {
   action: ActionId;
   endTs: number;
   rollDir: 1 | -1;
+  poseHint?: SpritePoseHint;
 }
 
 interface IdleMoodState {
@@ -128,9 +129,12 @@ export class PomEngine {
   private wanderPatrolWantPerch = false;
   private wanderPauseUntil = 0;
   private wanderPauseAction: ActionId = 'sit';
+  private wanderPausePoseHint: SpritePoseHint | undefined = undefined;
   private wanderCalmStreak = 0;
   private wanderBarkCooldownUntil = 0;
   private isGloveDragging = false;
+  private isAirborneFall = false;
+  poseHint: SpritePoseHint | undefined = undefined;
   private gloveDragOffsetX = 0;
   private gloveDragOffsetY = 0;
   private wasGloveAirborne = false;
@@ -187,6 +191,25 @@ export class PomEngine {
     ) {
       playPant(settings.soundVolume);
       this.lastIdlePantSoundTs = now;
+    }
+  }
+
+  private onPostActionStep(
+    prevAction: ActionId,
+    prevChewing: boolean,
+    now: number,
+    settings: PomSettings,
+  ): void {
+    if ((prevAction !== 'pant' || prevChewing) && this.action === 'pant' && !this.isChewingToy) {
+      this.maybePlayIdlePantSound(now, settings);
+    }
+    if (
+      prevAction !== 'wakeUp' &&
+      this.action === 'wakeUp' &&
+      settings.customYawnDataUrl &&
+      this.canPlaySpontaneousIdleSound(settings)
+    ) {
+      playYawn(settings.soundVolume, settings.customYawnDataUrl);
     }
   }
 
@@ -507,18 +530,14 @@ export class PomEngine {
     this.happyWoofStartAnimMs = this.animTimeMs;
     this.happyWoofUntilTs = now + 760;
 
-    this.triggerBurst(happyAction, 680, now);
+    this.triggerBurst(happyAction, 700, now, 'petHappy');
 
     if (settings?.soundEnabled && settings.soundVolume > 0) {
-      if (happyAction === 'bark') {
-        playPuppyBark(
-          Math.min(1.2, settings.soundVolume * 0.72),
-          settings.customSoundDataUrl,
-          true,
-        );
-      } else {
-        playPant(Math.min(1.0, settings.soundVolume * 0.75), true);
-      }
+      playYip(
+        Math.min(1.5, settings.soundVolume * 0.85),
+        settings.customYipDataUrl,
+        true,
+      );
     }
   }
 
@@ -613,11 +632,16 @@ export class PomEngine {
     this.isChewingToy = false;
   }
 
-  private triggerBurst(action: ActionId, durationMs: number, now: number): void {
+  private triggerBurst(
+    action: ActionId,
+    durationMs: number,
+    now: number,
+    poseHint?: SpritePoseHint,
+  ): void {
     if (action === 'bark') {
       this.barkStartAnimMs = this.animTimeMs;
     }
-    this.burst = { action, endTs: now + durationMs, rollDir: this.rollDir };
+    this.burst = { action, endTs: now + durationMs, rollDir: this.rollDir, poseHint };
   }
 
   private getVisualToyCenter(settings: PomSettings): { x: number; y: number } {
@@ -778,11 +802,14 @@ export class PomEngine {
       this.isChewingToy = false;
       this.isPerched = false;
       this.isGloveDragging = false;
+      this.isAirborneFall = false;
+      this.poseHint = undefined;
       this.wasGloveAirborne = false;
       this.tumbleOnLandingBark = false;
       this.wanderPatrolTargetX = null;
       this.wanderPatrolWantPerch = false;
       this.wanderPauseUntil = 0;
+      this.wanderPausePoseHint = undefined;
       this.callTarget = null;
       this.velX = 0;
       this.velY = 0;
@@ -1078,9 +1105,16 @@ export class PomEngine {
       }
     }
 
-    if ((prevAction !== 'pant' || prevChewing) && this.action === 'pant' && !this.isChewingToy) {
-      this.maybePlayIdlePantSound(now, settings);
+    this.isAirborneFall = false;
+    if (prevAction === 'sleep' && this.action !== 'sleep' && !this.burst) {
+      this.triggerBurst('wakeUp', 850, now);
+      this.action = 'wakeUp';
+      this.speedScale = 1.0;
+      this.isChewingToy = false;
     }
+    this.poseHint = this.burst?.poseHint;
+
+    this.onPostActionStep(prevAction, prevChewing, now, settings);
 
     this.animTimeMs += dtMs * this.speedScale;
 
@@ -1108,8 +1142,19 @@ export class PomEngine {
         (this.wanderPauseAction === 'sleep' || this.wanderPauseAction === 'lieDown')
       ) {
         this.wanderPauseAction = 'sit';
+        this.wanderPausePoseHint = undefined;
       }
       this.action = this.wanderPauseAction;
+      this.poseHint = this.wanderPausePoseHint;
+      this.speedScale = 1.0;
+      return;
+    }
+
+    this.wanderPausePoseHint = undefined;
+    if (this.action === 'sleep' && !this.burst) {
+      this.triggerBurst('wakeUp', 850, now);
+      this.action = 'wakeUp';
+      this.poseHint = undefined;
       this.speedScale = 1.0;
       return;
     }
@@ -1194,20 +1239,36 @@ export class PomEngine {
       this.wanderCalmStreak += 1;
 
       const r = Math.random();
+      this.wanderPausePoseHint = undefined;
       if (settings.idleBehavior === 'awake') {
-        this.wanderPauseAction = r < 0.48 ? 'sit' : r < 0.82 ? 'pant' : 'stretch';
+        if (r < 0.24) {
+          this.wanderPauseAction = 'sit';
+          this.wanderPausePoseHint = 'peek';
+        } else {
+          this.wanderPauseAction = r < 0.54 ? 'sit' : r < 0.84 ? 'pant' : 'stretch';
+        }
       } else if (settings.idleBehavior === 'calm') {
-        this.wanderPauseAction =
-          this.wanderCalmStreak >= 2 && r < 0.55 ? 'sleep' : r < 0.65 ? 'sit' : 'lieDown';
+        if (this.wanderCalmStreak >= 2 && r < 0.52) {
+          this.wanderPauseAction = 'sleep';
+        } else if (r < 0.72) {
+          this.wanderPauseAction = 'sit';
+          if (r >= 0.52) this.wanderPausePoseHint = 'peek';
+        } else {
+          this.wanderPauseAction = 'lieDown';
+        }
       } else {
-        this.wanderPauseAction =
-          this.wanderCalmStreak >= 3 && r < 0.45
-            ? 'sleep'
-            : r < 0.4
-              ? 'sit'
-              : r < 0.72
-                ? 'pant'
-                : 'stretch';
+        if (this.wanderCalmStreak >= 3 && r < 0.42) {
+          this.wanderPauseAction = 'sleep';
+        } else if (r < 0.24) {
+          this.wanderPauseAction = 'sit';
+          this.wanderPausePoseHint = 'peek';
+        } else if (r < 0.46) {
+          this.wanderPauseAction = 'sit';
+        } else if (r < 0.74) {
+          this.wanderPauseAction = 'pant';
+        } else {
+          this.wanderPauseAction = 'stretch';
+        }
       }
 
       this.wanderPauseUntil =
@@ -1216,10 +1277,8 @@ export class PomEngine {
           ? 4800 + Math.random() * 2800
           : 2000 + Math.random() * 2400);
       this.action = this.wanderPauseAction;
+      this.poseHint = this.wanderPausePoseHint;
       this.speedScale = 1.0;
-      if (this.wanderPauseAction === 'pant') {
-        this.maybePlayIdlePantSound(now, settings);
-      }
       return;
     }
 
@@ -1254,9 +1313,14 @@ export class PomEngine {
     }
 
     if (this.isGloveDragging) {
+      const prevAction = this.action;
+      const prevChewing = this.isChewingToy;
+      this.isAirborneFall = false;
       this.action = 'bothPaws';
+      this.poseHint = 'carried';
       this.speedScale = 1.0;
       this.isChewingToy = false;
+      this.onPostActionStep(prevAction, prevChewing, now, settings);
       this.animTimeMs += dtMs;
       this.stepDust(dtSec, now, settings);
       return;
@@ -1272,6 +1336,8 @@ export class PomEngine {
     const isAirborne = this.petY < supportY - 0.5 || this.velY < -1;
 
     if (isAirborne) {
+      const prevAction = this.action;
+      const prevChewing = this.isChewingToy;
       this.isChewingToy = false;
       this.velY += 1400 * dtSec;
       this.petY += this.velY * dtSec;
@@ -1283,7 +1349,9 @@ export class PomEngine {
           ? platTopY
           : floorY;
 
+      let landed = false;
       if (this.petY >= targetLandY) {
+        landed = true;
         this.petY = targetLandY;
         const impactVel = this.velY;
         this.velY = 0;
@@ -1306,20 +1374,28 @@ export class PomEngine {
         }
       }
 
+      const isShakenRoll = this.burst?.action === 'roll';
+      this.isAirborneFall = !landed && this.velY > 140 && !isShakenRoll;
+
       if (this.burst) {
         this.action = this.burst.action;
         this.rollDir = this.burst.rollDir;
         this.speedScale = 1.05;
+        this.poseHint = this.isAirborneFall ? 'fall' : this.burst.poseHint;
       } else {
         this.action = this.velY < 0 ? 'run' : 'bothPaws';
         this.speedScale = 1.0;
+        this.poseHint = this.isAirborneFall ? 'fall' : undefined;
       }
+      this.onPostActionStep(prevAction, prevChewing, now, settings);
       this.animTimeMs += dtMs * this.speedScale;
       this.stepDust(dtSec, now, settings);
       return;
     }
 
     // Grounded on floor or platform
+    this.isAirborneFall = false;
+    this.poseHint = undefined;
     this.petY = supportY;
     this.velY = 0;
     const prevAction = this.action;
@@ -1371,6 +1447,7 @@ export class PomEngine {
         this.action = 'pant';
         this.speedScale = 1.0;
       }
+      this.onPostActionStep(prevAction, prevChewing, now, settings);
       this.animTimeMs += dtMs * this.speedScale;
       this.stepDust(dtSec, now, settings);
       return;
@@ -1418,6 +1495,7 @@ export class PomEngine {
         if (this.burst) {
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else if (speed > 175) {
           this.action = 'run';
@@ -1438,6 +1516,7 @@ export class PomEngine {
         if (this.burst) {
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else if (
           hasOverlayToy &&
@@ -1458,6 +1537,7 @@ export class PomEngine {
         this.velX *= Math.exp(-16 * dtSec);
         this.action = this.burst.action;
         this.rollDir = this.burst.rollDir;
+        this.poseHint = this.burst.poseHint;
         this.speedScale = 1.05;
       } else {
         this.stepCalmPatrol(dtSec, now, settings, platform, platTopY, floorY);
@@ -1511,6 +1591,7 @@ export class PomEngine {
         if (this.burst) {
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else {
           this.action = 'run';
@@ -1527,6 +1608,7 @@ export class PomEngine {
         if (this.burst) {
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else {
           this.action = 'pant';
@@ -1543,6 +1625,7 @@ export class PomEngine {
         if (this.burst) {
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else {
           this.action = 'sit';
@@ -1554,6 +1637,7 @@ export class PomEngine {
           this.velX *= Math.exp(-16 * dtSec);
           this.action = this.burst.action;
           this.rollDir = this.burst.rollDir;
+          this.poseHint = this.burst.poseHint;
           this.speedScale = 1.05;
         } else {
           this.stepCalmPatrol(dtSec, now, settings, platform, platTopY, floorY);
@@ -1561,9 +1645,7 @@ export class PomEngine {
       }
     }
 
-    if ((prevAction !== 'pant' || prevChewing) && this.action === 'pant' && !this.isChewingToy) {
-      this.maybePlayIdlePantSound(now, settings);
-    }
+    this.onPostActionStep(prevAction, prevChewing, now, settings);
 
     this.animTimeMs += dtMs * this.speedScale;
     this.stepDust(dtSec, now, settings);
@@ -1949,6 +2031,7 @@ export class PomEngine {
         showBubbles: false,
         isChewingToy: this.isChewingToy,
         yawRad: this.yawRad,
+        poseHint: this.poseHint,
       });
     }
 

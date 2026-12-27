@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -56,6 +57,12 @@ pub struct AppSettings {
     pub custom_sound_name: Option<String>,
     #[serde(default)]
     pub custom_sound_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_yip_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_yawn_data_url: Option<String>,
+    #[serde(default)]
+    pub custom_sprites: HashMap<String, String>,
     pub run_at_startup: bool,
     pub hotkey: String,
     #[serde(default = "default_companion_mode")]
@@ -89,6 +96,9 @@ impl Default for AppSettings {
             sound_volume: default_sound_volume(),
             custom_sound_name: None,
             custom_sound_data_url: None,
+            custom_yip_data_url: None,
+            custom_yawn_data_url: None,
+            custom_sprites: HashMap::new(),
             run_at_startup: true,
             hotkey: "CommandOrControl+Shift+P".to_string(),
             companion_mode: default_companion_mode(),
@@ -97,6 +107,10 @@ impl Default for AppSettings {
             window_perch_enabled: default_window_perch_enabled(),
         }
     }
+}
+
+fn is_valid_audio_data_url(data_url: &str) -> bool {
+    data_url.starts_with("data:audio/") && data_url.len() <= 2_200_000
 }
 
 pub fn sanitize_settings(settings: &mut AppSettings) {
@@ -130,11 +144,40 @@ pub fn sanitize_settings(settings: &mut AppSettings) {
     }
 
     if let Some(ref data_url) = settings.custom_sound_data_url {
-        if !data_url.starts_with("data:audio/") || data_url.len() > 2_200_000 {
+        if !is_valid_audio_data_url(data_url) {
             settings.custom_sound_data_url = None;
             settings.custom_sound_name = None;
         }
     }
+
+    if let Some(ref data_url) = settings.custom_yip_data_url {
+        if !is_valid_audio_data_url(data_url) {
+            settings.custom_yip_data_url = None;
+        }
+    }
+
+    if let Some(ref data_url) = settings.custom_yawn_data_url {
+        if !is_valid_audio_data_url(data_url) {
+            settings.custom_yawn_data_url = None;
+        }
+    }
+
+    let mut kept_sprites = 0usize;
+    settings.custom_sprites.retain(|key, value| {
+        if kept_sprites >= 40 {
+            return false;
+        }
+        let valid_key = !key.is_empty()
+            && key.len() <= 32
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let valid_val = value.starts_with("data:image/") && value.len() <= 450_000;
+        if valid_key && valid_val {
+            kept_sprites += 1;
+            true
+        } else {
+            false
+        }
+    });
 
     if !matches!(settings.companion_mode.as_str(), "cursor" | "wander") {
         settings.companion_mode = default_companion_mode();
@@ -487,5 +530,68 @@ mod tests {
             sanitize_settings(&mut invalid);
             assert_eq!(invalid.wander_avoid_radius, 110.0);
         }
+    }
+
+    #[test]
+    fn sanitize_custom_sprites_and_extra_audio_data_urls() {
+        let mut sprites = HashMap::new();
+        sprites.insert(
+            "idle_1".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "bad_url".to_string(),
+            "http://evil.example/pet.png".to_string(),
+        );
+        sprites.insert(
+            "too_big".to_string(),
+            format!("data:image/png;base64,{}", "A".repeat(450_000)),
+        );
+        sprites.insert(
+            "bad-key!".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "".to_string(),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+        sprites.insert(
+            "k".repeat(33),
+            "data:image/png;base64,iVBORw0KGgo=".to_string(),
+        );
+
+        let mut s = AppSettings {
+            custom_sprites: sprites,
+            custom_yip_data_url: Some("data:audio/wav;base64,UklGRg==".to_string()),
+            custom_yawn_data_url: Some("https://evil.example/yawn.wav".to_string()),
+            ..Default::default()
+        };
+        sanitize_settings(&mut s);
+
+        assert_eq!(s.custom_sprites.len(), 1);
+        assert_eq!(
+            s.custom_sprites.get("idle_1").map(String::as_str),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        assert!(!s.custom_sprites.contains_key("bad_url"));
+        assert!(!s.custom_sprites.contains_key("too_big"));
+        assert!(!s.custom_sprites.contains_key("bad-key!"));
+        assert!(s.custom_yip_data_url.is_some());
+        assert_eq!(s.custom_yawn_data_url, None);
+
+        // Enforce 40-entry cap on valid sprites
+        let mut many = HashMap::new();
+        for i in 0..45 {
+            many.insert(
+                format!("frame_{i}"),
+                "data:image/png;base64,iVBORw0KGgo=".to_string(),
+            );
+        }
+        let mut capped = AppSettings {
+            custom_sprites: many,
+            ..Default::default()
+        };
+        sanitize_settings(&mut capped);
+        assert_eq!(capped.custom_sprites.len(), 40);
     }
 }

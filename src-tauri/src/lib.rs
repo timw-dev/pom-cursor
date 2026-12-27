@@ -19,6 +19,7 @@ const HOTKEY_TOGGLE_PET: &str = "CommandOrControl+Shift+P";
 const HOTKEY_TOGGLE_MODE: &str = "CommandOrControl+Shift+M";
 const HOTKEY_CYCLE_TOOL: &str = "CommandOrControl+Shift+T";
 const HOTKEY_CALL_PET: &str = "CommandOrControl+Shift+C";
+const HOTKEY_OPEN_SETTINGS: &str = "CommandOrControl+Shift+O";
 
 #[derive(Clone, Serialize)]
 struct CallPetPayload {
@@ -77,6 +78,8 @@ fn show_settings_window(app: &AppHandle) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        #[cfg(target_os = "macos")]
+        mouse::activate_macos_app_for_window(&win);
     }
 }
 
@@ -347,6 +350,8 @@ pub fn run() {
                         cycle_wander_tool(app);
                     } else if matches_hotkey(shortcut, HOTKEY_CALL_PET) {
                         call_pet_to_cursor(app);
+                    } else if matches_hotkey(shortcut, HOTKEY_OPEN_SETTINGS) {
+                        show_settings_window(app);
                     }
                 })
                 .build(),
@@ -430,8 +435,11 @@ pub fn run() {
             }
 
             // System Tray icon & menu
-            let item_open =
-                MenuItemBuilder::with_id("open", "Cài đặt / Settings").build(app)?;
+            #[cfg(target_os = "macos")]
+            let open_label = "Cài đặt / Settings (⌘⇧O)";
+            #[cfg(not(target_os = "macos"))]
+            let open_label = "Cài đặt / Settings (Ctrl+Shift+O)";
+            let item_open = MenuItemBuilder::with_id("open", open_label).build(app)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let item_illustrated =
                 MenuItemBuilder::with_id("mode_illustrated", "Cún 2D").build(app)?;
@@ -524,6 +532,7 @@ pub fn run() {
                 HOTKEY_TOGGLE_MODE,
                 HOTKEY_CYCLE_TOOL,
                 HOTKEY_CALL_PET,
+                HOTKEY_OPEN_SETTINGS,
             ] {
                 if let Err(e) = app.global_shortcut().register(spec) {
                     eprintln!("[pom-cursor] Failed to register global hotkey {spec}: {e}");
@@ -551,12 +560,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Pom Cursor");
 
-    app.run(|_app_handle, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
-        ) {
-            win_cursor::restore_system_cursors();
+    app.run(|app_handle, event| {
+        let _ = &app_handle;
+        match event {
+            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => {
+                win_cursor::restore_system_cursors();
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                show_settings_window(app_handle);
+            }
+            _ => {}
         }
     });
 }
@@ -649,11 +663,13 @@ mod tests {
         let m = HOTKEY_TOGGLE_MODE.parse::<Shortcut>().unwrap();
         let t = HOTKEY_CYCLE_TOOL.parse::<Shortcut>().unwrap();
         let c = HOTKEY_CALL_PET.parse::<Shortcut>().unwrap();
+        let o = HOTKEY_OPEN_SETTINGS.parse::<Shortcut>().unwrap();
 
         assert!(matches_hotkey(&p, HOTKEY_TOGGLE_PET));
         assert!(!matches_hotkey(&p, HOTKEY_TOGGLE_MODE));
         assert!(matches_hotkey(&m, HOTKEY_TOGGLE_MODE));
         assert!(matches_hotkey(&t, HOTKEY_CYCLE_TOOL));
         assert!(matches_hotkey(&c, HOTKEY_CALL_PET));
+        assert!(matches_hotkey(&o, HOTKEY_OPEN_SETTINGS));
     }
 }

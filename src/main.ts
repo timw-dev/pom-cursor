@@ -24,15 +24,141 @@ import {
   DEFAULT_SETTINGS,
   MAX_CUSTOM_SOUND_DATA_URL_LEN,
   MAX_CUSTOM_SOUND_NAME_LEN,
+  MAX_CUSTOM_SPRITE_DATA_URL_LEN,
   clampSettings,
   loadSettings,
   saveSettings,
 } from './pom/settings';
-import { playPant, playPuppyBark, setCustomSound, unlockAudio } from './pom/sound';
-import { preloadSprites, renderSpritePomeranian } from './pom/spriteRenderer';
+import { playPant, playPuppyBark, playYawn, playYip, setCustomSound, unlockAudio } from './pom/sound';
+import {
+  getSpritePreviewUrl,
+  preloadSprites,
+  renderSpritePomeranian,
+  setCustomSprites,
+} from './pom/spriteRenderer';
 import type { SpriteDirection } from './pom/spriteRenderer';
 
-type ActiveTab = 'settings' | 'tricks';
+type ActiveTab = 'settings' | 'tricks' | 'custom';
+
+const CUSTOM_POSE_KEYS = [
+  'sit_se',
+  'run_e_1',
+  'run_e_2',
+  'run_e_3',
+  'sleep',
+  'stretch',
+  'bark',
+  'paw_left',
+  'paw_right',
+  'sit_neat',
+  'paw_both',
+  'roll',
+  'pant',
+  'wake_1',
+  'wake_2',
+  'carried',
+  'fall',
+  'peek',
+  'pet_happy',
+] as const;
+
+interface CustomPetPack {
+  version: number;
+  sprites: Record<string, string>;
+  yipDataUrl?: string | null;
+  yawnDataUrl?: string | null;
+}
+
+async function processUploadedSpriteImage(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load failed'));
+      el.src = objectUrl;
+    });
+    const srcW = Math.max(1, img.naturalWidth || img.width);
+    const srcH = Math.max(1, img.naturalHeight || img.height);
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable');
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const scale = Math.min(size / srcW, size / srcH);
+    const dw = srcW * scale;
+    const dh = srcH * scale;
+    const dx = (size - dw) * 0.5;
+    const dy = (size - dh) * 0.5;
+    ctx.drawImage(img, dx, dy, dw, dh);
+
+    const data = ctx.getImageData(0, 0, size, size).data;
+    let hasTransparency = false;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 250) {
+        hasTransparency = true;
+        break;
+      }
+    }
+
+    const candidates: string[] = [];
+    if (hasTransparency) {
+      candidates.push(canvas.toDataURL('image/png'));
+      candidates.push(canvas.toDataURL('image/webp', 0.9));
+      candidates.push(canvas.toDataURL('image/webp', 0.78));
+      candidates.push(canvas.toDataURL('image/webp', 0.64));
+    } else {
+      candidates.push(canvas.toDataURL('image/webp', 0.9));
+      candidates.push(canvas.toDataURL('image/webp', 0.78));
+      candidates.push(canvas.toDataURL('image/webp', 0.64));
+      candidates.push(canvas.toDataURL('image/png'));
+    }
+
+    for (const url of candidates) {
+      if (url.startsWith('data:image/') && url.length <= MAX_CUSTOM_SPRITE_DATA_URL_LEN) {
+        return url;
+      }
+    }
+    throw new Error('Encoded image exceeds limit');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function readAudioFileAsDataUrl(
+  file: File,
+  onSuccess: (dataUrl: string) => void,
+  onError: () => void,
+): void {
+  const maxFileBytes = 1_572_864; // 1.5 MiB
+  const hasAudioExt = /\.(mp3|wav|ogg|m4a|webm)$/i.test(file.name);
+  const isAudioMime = file.type ? file.type.startsWith('audio/') : hasAudioExt;
+  if (file.size > maxFileBytes || (!isAudioMime && !hasAudioExt)) {
+    onError();
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.addEventListener('load', () => {
+    const result = reader.result;
+    if (
+      typeof result !== 'string' ||
+      !result.startsWith('data:audio/') ||
+      result.length > MAX_CUSTOM_SOUND_DATA_URL_LEN
+    ) {
+      onError();
+      return;
+    }
+    onSuccess(result);
+  });
+  reader.addEventListener('error', onError);
+  reader.readAsDataURL(file);
+}
 
 interface DirMeta {
   id: SpriteDirection;
@@ -89,6 +215,7 @@ async function initOverlayMode(): Promise<void> {
 
   settings = await loadSettings();
   setCustomSound(settings.customSoundDataUrl);
+  setCustomSprites(settings.customSprites);
   preloadSprites();
 
   const engine = new PomEngine(window.innerWidth, window.innerHeight, true);
@@ -242,6 +369,7 @@ async function initOverlayMode(): Promise<void> {
       if (payload && typeof payload === 'object') {
         settings = clampSettings({ ...settings, ...payload });
         setCustomSound(settings.customSoundDataUrl);
+        setCustomSprites(settings.customSprites);
         syncNativeToyCursor();
         if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
           engine.setWanderPlatform(null, false);
@@ -371,6 +499,7 @@ async function initOverlayMode(): Promise<void> {
 async function initSettingsWindow(): Promise<void> {
   settings = await loadSettings();
   setCustomSound(settings.customSoundDataUrl);
+  setCustomSprites(settings.customSprites);
   preloadSprites();
 
   let activeTab: ActiveTab = 'settings';
@@ -384,10 +513,12 @@ async function initSettingsWindow(): Promise<void> {
   const appTitleEl = document.getElementById('txt-app-title') as HTMLHeadingElement;
   const tabBtnSettings = document.getElementById('tab-btn-settings') as HTMLButtonElement;
   const tabBtnTricks = document.getElementById('tab-btn-tricks') as HTMLButtonElement;
+  const tabBtnCustom = document.getElementById('tab-custom') as HTMLButtonElement;
   const langButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-lang]'));
 
   const viewSettings = document.getElementById('view-settings') as HTMLElement;
   const viewTricks = document.getElementById('view-tricks') as HTMLElement;
+  const panelCustom = document.getElementById('panel-custom') as HTMLElement;
 
   // Section 1: Cursor Style
   const txtSecCursor = document.getElementById('txt-sec-cursor') as HTMLHeadingElement;
@@ -501,6 +632,32 @@ async function initSettingsWindow(): Promise<void> {
   const tricksActiveLabel = document.getElementById('tricks-active-label') as HTMLSpanElement;
   const tricksGrid = document.getElementById('tricks-grid') as HTMLDivElement;
 
+  // Custom Pet Studio Tab
+  const txtCustomTitle = document.getElementById('txt-custom-title') as HTMLHeadingElement;
+  const txtCustomIntro = document.getElementById('txt-custom-intro') as HTMLParagraphElement;
+  const customPackInput = document.getElementById('custom-pack-input') as HTMLInputElement;
+  const btnImportPack = document.getElementById('btn-import-pack') as HTMLButtonElement;
+  const btnExportPack = document.getElementById('btn-export-pack') as HTMLButtonElement;
+  const btnResetAllCustom = document.getElementById('btn-reset-all-custom') as HTMLButtonElement;
+  const customPackError = document.getElementById('custom-pack-error') as HTMLParagraphElement;
+  const customPoseFileInput = document.getElementById('custom-pose-file-input') as HTMLInputElement;
+  const customPoseGrid = document.getElementById('custom-pose-grid') as HTMLDivElement;
+  const txtCustomAudioTitle = document.getElementById('txt-custom-audio-title') as HTMLHeadingElement;
+  const txtCustomYip = document.getElementById('txt-custom-yip') as HTMLSpanElement;
+  const customYipPill = document.getElementById('custom-yip-pill') as HTMLSpanElement;
+  const customYipInput = document.getElementById('custom-yip-input') as HTMLInputElement;
+  const btnChooseYip = document.getElementById('btn-choose-yip') as HTMLButtonElement;
+  const btnTestYip = document.getElementById('btn-test-yip') as HTMLButtonElement;
+  const btnResetYip = document.getElementById('btn-reset-yip') as HTMLButtonElement;
+  const customYipError = document.getElementById('custom-yip-error') as HTMLParagraphElement;
+  const txtCustomYawn = document.getElementById('txt-custom-yawn') as HTMLSpanElement;
+  const customYawnPill = document.getElementById('custom-yawn-pill') as HTMLSpanElement;
+  const customYawnInput = document.getElementById('custom-yawn-input') as HTMLInputElement;
+  const btnChooseYawn = document.getElementById('btn-choose-yawn') as HTMLButtonElement;
+  const btnTestYawn = document.getElementById('btn-test-yawn') as HTMLButtonElement;
+  const btnResetYawn = document.getElementById('btn-reset-yawn') as HTMLButtonElement;
+  const customYawnError = document.getElementById('custom-yawn-error') as HTMLParagraphElement;
+
   const engine = new PomEngine(previewArena.clientWidth || 380, previewArena.clientHeight || 380, true);
   engine.setIdleAudioEnabled(false);
   let lastPreviewRenderTs = 0;
@@ -548,6 +705,72 @@ async function initSettingsWindow(): Promise<void> {
     tricksGrid.appendChild(btn);
     trickButtons.set(actId, btn);
   });
+
+  // Build Custom Pet Studio Pose Cards
+  interface PoseCardRef {
+    card: HTMLDivElement;
+    thumb: HTMLImageElement;
+    label: HTMLSpanElement;
+    chooseBtn: HTMLButtonElement;
+    resetBtn: HTMLButtonElement;
+  }
+  const poseCardRefs = new Map<string, PoseCardRef>();
+  let pendingPoseUploadKey: string | null = null;
+
+  for (const key of CUSTOM_POSE_KEYS) {
+    const card = document.createElement('div');
+    card.className = 'pose-card';
+
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'pose-thumb-wrap';
+    const thumb = document.createElement('img');
+    thumb.className = 'pose-thumb';
+    thumb.width = 48;
+    thumb.height = 48;
+    thumb.alt = key;
+    thumbWrap.appendChild(thumb);
+
+    const meta = document.createElement('div');
+    meta.className = 'pose-meta';
+
+    const label = document.createElement('span');
+    label.className = 'pose-label';
+
+    const actions = document.createElement('div');
+    actions.className = 'pose-card-actions';
+
+    const chooseBtn = document.createElement('button');
+    chooseBtn.type = 'button';
+    chooseBtn.className = 'mini-btn pose-choose-btn';
+    chooseBtn.addEventListener('click', () => {
+      customPackError.hidden = true;
+      pendingPoseUploadKey = key;
+      customPoseFileInput.click();
+    });
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'mini-btn pose-reset-btn';
+    resetBtn.textContent = '✕';
+    resetBtn.hidden = true;
+    resetBtn.addEventListener('click', () => {
+      if (!(key in settings.customSprites)) return;
+      const nextSprites = { ...settings.customSprites };
+      delete nextSprites[key];
+      settings.customSprites = nextSprites;
+      setCustomSprites(settings.customSprites);
+      persistAndSync();
+    });
+
+    actions.appendChild(chooseBtn);
+    actions.appendChild(resetBtn);
+    meta.appendChild(label);
+    meta.appendChild(actions);
+    card.appendChild(thumbWrap);
+    card.appendChild(meta);
+    customPoseGrid.appendChild(card);
+    poseCardRefs.set(key, { card, thumb, label, chooseBtn, resetBtn });
+  }
 
   function renderSwatches(): void {
     swatchGroup.innerHTML = '';
@@ -604,13 +827,17 @@ async function initSettingsWindow(): Promise<void> {
     appTitleEl.textContent = t.appTitle;
     tabBtnSettings.textContent = t.tabSettings;
     tabBtnTricks.textContent = t.tabTricks;
+    tabBtnCustom.textContent = t.tabCustom;
     tabBtnSettings.classList.toggle('is-active', activeTab === 'settings');
     tabBtnSettings.setAttribute('aria-selected', String(activeTab === 'settings'));
     tabBtnTricks.classList.toggle('is-active', activeTab === 'tricks');
     tabBtnTricks.setAttribute('aria-selected', String(activeTab === 'tricks'));
+    tabBtnCustom.classList.toggle('is-active', activeTab === 'custom');
+    tabBtnCustom.setAttribute('aria-selected', String(activeTab === 'custom'));
 
     viewSettings.hidden = activeTab !== 'settings';
     viewTricks.hidden = activeTab !== 'tricks';
+    panelCustom.hidden = activeTab !== 'custom';
 
     langButtons.forEach((b) => {
       b.classList.toggle('is-active', (b.dataset.lang as Lang) === settings.lang);
@@ -784,6 +1011,48 @@ async function initSettingsWindow(): Promise<void> {
 
     const dirMeta = DIR_BY_ID[tricksDir];
     tricksActiveLabel.textContent = `${t.actions[tricksAction]} · ${dirMeta.label} (${dirMeta.yawDeg}°)`;
+
+    // Custom Pet Studio Tab
+    txtCustomTitle.textContent = t.customTitle;
+    txtCustomIntro.textContent = t.customIntro;
+    btnImportPack.textContent = t.btnImportPack;
+    btnExportPack.textContent = t.btnExportPack;
+    btnResetAllCustom.textContent = t.btnResetAllCustom;
+
+    for (const key of CUSTOM_POSE_KEYS) {
+      const ref = poseCardRefs.get(key);
+      if (!ref) continue;
+      const isCustom = Boolean(settings.customSprites[key]);
+      const friendlyLabel = t.customPoseLabels[key] ?? key;
+      ref.label.textContent = friendlyLabel;
+      ref.thumb.alt = friendlyLabel;
+      ref.thumb.src = getSpritePreviewUrl(key);
+      ref.chooseBtn.textContent = t.btnChooseImage;
+      ref.resetBtn.hidden = !isCustom;
+      ref.resetBtn.title = t.btnResetPoseTitle;
+      ref.resetBtn.setAttribute('aria-label', t.btnResetPoseTitle);
+      ref.card.classList.toggle('is-customized', isCustom);
+    }
+
+    txtCustomAudioTitle.textContent = t.customAudioTitle;
+    txtCustomYip.textContent = t.customYipLabel;
+    const hasCustomYip = Boolean(settings.customYipDataUrl);
+    customYipPill.textContent = hasCustomYip ? t.customAudioConfigured : t.customSoundDefault;
+    customYipPill.classList.toggle('is-default', !hasCustomYip);
+    btnChooseYip.textContent = t.btnChooseFile;
+    btnTestYip.textContent = t.btnTestSound;
+    btnResetYip.textContent = t.customSoundDefault;
+    btnResetYip.hidden = !hasCustomYip;
+
+    txtCustomYawn.textContent = t.customYawnLabel;
+    const hasCustomYawn = Boolean(settings.customYawnDataUrl);
+    customYawnPill.textContent = hasCustomYawn ? t.customAudioConfigured : t.customSoundDefault;
+    customYawnPill.classList.toggle('is-default', !hasCustomYawn);
+    btnChooseYawn.textContent = t.btnChooseFile;
+    btnTestYawn.textContent = t.btnTestSound;
+    btnResetYawn.textContent = t.customSoundDefault;
+    btnResetYawn.hidden = !hasCustomYawn;
+
     lastPreviewRenderTs = 0;
   }
 
@@ -797,6 +1066,7 @@ async function initSettingsWindow(): Promise<void> {
       if (payload && typeof payload === 'object') {
         settings = clampSettings({ ...settings, ...payload });
         setCustomSound(settings.customSoundDataUrl);
+        setCustomSprites(settings.customSprites);
         syncUi();
       }
     });
@@ -809,6 +1079,10 @@ async function initSettingsWindow(): Promise<void> {
   });
   tabBtnTricks.addEventListener('click', () => {
     activeTab = 'tricks';
+    syncUi();
+  });
+  tabBtnCustom.addEventListener('click', () => {
+    activeTab = 'custom';
     syncUi();
   });
   langButtons.forEach((b) => {
@@ -1240,6 +1514,191 @@ async function initSettingsWindow(): Promise<void> {
     syncUi();
   });
 
+  // Custom Pet Studio Events
+  customPoseFileInput.addEventListener('change', () => {
+    const file = customPoseFileInput.files?.[0];
+    const targetKey = pendingPoseUploadKey;
+    customPoseFileInput.value = '';
+    pendingPoseUploadKey = null;
+    if (!file || !targetKey) return;
+
+    void processUploadedSpriteImage(file)
+      .then((dataUrl) => {
+        customPackError.hidden = true;
+        settings.customSprites = clampSettings({
+          ...settings,
+          customSprites: { ...settings.customSprites, [targetKey]: dataUrl },
+        }).customSprites;
+        setCustomSprites(settings.customSprites);
+        persistAndSync();
+      })
+      .catch(() => {
+        customPackError.textContent = UI_STRINGS[settings.lang].customImageError;
+        customPackError.hidden = false;
+      });
+  });
+
+  btnExportPack.addEventListener('click', () => {
+    customPackError.hidden = true;
+    const pack: CustomPetPack = {
+      version: 1,
+      sprites: settings.customSprites,
+      yipDataUrl: settings.customYipDataUrl,
+      yawnDataUrl: settings.customYawnDataUrl,
+    };
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'pom-custom-pack.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  btnImportPack.addEventListener('click', () => {
+    customPackError.hidden = true;
+    customPackInput.click();
+  });
+
+  customPackInput.addEventListener('change', () => {
+    const file = customPackInput.files?.[0];
+    customPackInput.value = '';
+    if (!file) return;
+
+    const maxJsonBytes = 20 * 1024 * 1024;
+    if (file.size > maxJsonBytes) {
+      customPackError.textContent = UI_STRINGS[settings.lang].customPackError;
+      customPackError.hidden = false;
+      return;
+    }
+
+    void file
+      .text()
+      .then((rawText) => {
+        const parsed = JSON.parse(rawText) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Invalid JSON pack');
+        }
+        const rawSprites =
+          parsed.sprites && typeof parsed.sprites === 'object' && !Array.isArray(parsed.sprites)
+            ? (parsed.sprites as Record<string, string>)
+            : (parsed as Record<string, string>);
+        const nextYip =
+          'yipDataUrl' in parsed
+            ? (parsed.yipDataUrl as string | null)
+            : settings.customYipDataUrl;
+        const nextYawn =
+          'yawnDataUrl' in parsed
+            ? (parsed.yawnDataUrl as string | null)
+            : settings.customYawnDataUrl;
+
+        const cleaned = clampSettings({
+          ...settings,
+          customSprites: rawSprites,
+          customYipDataUrl: nextYip,
+          customYawnDataUrl: nextYawn,
+        });
+
+        const hasAnyInput =
+          Object.keys(cleaned.customSprites).length > 0 ||
+          cleaned.customYipDataUrl !== null ||
+          cleaned.customYawnDataUrl !== null;
+        if (!hasAnyInput && Object.keys(rawSprites).length > 0) {
+          throw new Error('No valid entries');
+        }
+
+        customPackError.hidden = true;
+        settings.customSprites = cleaned.customSprites;
+        settings.customYipDataUrl = cleaned.customYipDataUrl;
+        settings.customYawnDataUrl = cleaned.customYawnDataUrl;
+        setCustomSprites(settings.customSprites);
+        persistAndSync();
+      })
+      .catch(() => {
+        customPackError.textContent = UI_STRINGS[settings.lang].customPackError;
+        customPackError.hidden = false;
+      });
+  });
+
+  btnResetAllCustom.addEventListener('click', () => {
+    customPackError.hidden = true;
+    customYipError.hidden = true;
+    customYawnError.hidden = true;
+    settings.customSprites = {};
+    settings.customYipDataUrl = null;
+    settings.customYawnDataUrl = null;
+    setCustomSprites({});
+    persistAndSync();
+  });
+
+  btnChooseYip.addEventListener('click', () => {
+    customYipError.hidden = true;
+    customYipInput.click();
+  });
+  customYipInput.addEventListener('change', () => {
+    const file = customYipInput.files?.[0];
+    customYipInput.value = '';
+    if (!file) return;
+    readAudioFileAsDataUrl(
+      file,
+      (dataUrl) => {
+        customYipError.hidden = true;
+        settings.customYipDataUrl = dataUrl;
+        persistAndSync();
+        unlockAudio();
+        playYip(settings.soundVolume, settings.customYipDataUrl, true);
+      },
+      () => {
+        customYipError.textContent = UI_STRINGS[settings.lang].customSoundError;
+        customYipError.hidden = false;
+      },
+    );
+  });
+  btnTestYip.addEventListener('click', () => {
+    unlockAudio();
+    playYip(settings.soundVolume, settings.customYipDataUrl, true);
+  });
+  btnResetYip.addEventListener('click', () => {
+    customYipError.hidden = true;
+    settings.customYipDataUrl = null;
+    persistAndSync();
+  });
+
+  btnChooseYawn.addEventListener('click', () => {
+    customYawnError.hidden = true;
+    customYawnInput.click();
+  });
+  customYawnInput.addEventListener('change', () => {
+    const file = customYawnInput.files?.[0];
+    customYawnInput.value = '';
+    if (!file) return;
+    readAudioFileAsDataUrl(
+      file,
+      (dataUrl) => {
+        customYawnError.hidden = true;
+        settings.customYawnDataUrl = dataUrl;
+        persistAndSync();
+        unlockAudio();
+        playYawn(settings.soundVolume, settings.customYawnDataUrl, true);
+      },
+      () => {
+        customYawnError.textContent = UI_STRINGS[settings.lang].customSoundError;
+        customYawnError.hidden = false;
+      },
+    );
+  });
+  btnTestYawn.addEventListener('click', () => {
+    unlockAudio();
+    playYawn(settings.soundVolume, settings.customYawnDataUrl, true);
+  });
+  btnResetYawn.addEventListener('click', () => {
+    customYawnError.hidden = true;
+    settings.customYawnDataUrl = null;
+    persistAndSync();
+  });
+
   window.addEventListener('resize', () => {
     if (activeTab === 'settings') {
       engine.resize(previewArena.clientWidth || 380, previewArena.clientHeight || 380);
@@ -1298,7 +1757,7 @@ async function initSettingsWindow(): Promise<void> {
           previewStatus.textContent = statusStr;
         }
       }
-    } else {
+    } else if (activeTab === 'tricks') {
       // Tab 2: Tricks (lazy-rendered ONLY while active!)
       if (tricksPlaying) {
         tricksElapsedMs += dtMs;

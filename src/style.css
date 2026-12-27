@@ -803,13 +803,176 @@ body.is-overlay {
   opacity: 0.65;
 }
 
+/* Tab 3: Custom Pet Studio */
+.custom-layout {
+  display: block;
+}
+
+.custom-card {
+  gap: 14px;
+}
+
+.custom-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.custom-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-btn-danger {
+  color: #9e2d1e;
+}
+
+.mini-btn-danger:hover {
+  background: #f9e6e2;
+  border-color: #dfb2aa;
+}
+
+.custom-pack-error {
+  text-align: left;
+}
+
+.custom-pose-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 9px;
+}
+
+.pose-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.pose-card.is-customized {
+  background: #fffaf0;
+  border-color: var(--accent);
+}
+
+.pose-thumb-wrap {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.pose-thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  display: block;
+}
+
+.pose-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pose-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pose-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pose-choose-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.pose-reset-btn {
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.custom-audio-section {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.custom-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.custom-audio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.custom-audio-card {
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-audio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.custom-audio-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.custom-audio-card .inline-error {
+  text-align: left;
+}
+
 [hidden] {
   display: none !important;
 }
 
 @media (max-width: 760px) {
   .settings-layout,
-  .tricks-body {
+  .tricks-body,
+  .custom-audio-grid {
     grid-template-columns: 1fr;
   }
 

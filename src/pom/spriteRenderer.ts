@@ -3,6 +3,7 @@ import type { ActionId } from './boneTypes';
 
 export type SpriteAction = ActionId;
 export type SpriteDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+export type SpritePoseHint = 'carried' | 'fall' | 'peek' | 'petHappy';
 
 export interface SpriteRenderOptions {
   action: ActionId;
@@ -22,6 +23,8 @@ export interface SpriteRenderOptions {
   isChewingToy?: boolean;
   /** Optional continuous yaw in radians for smooth left/right mirroring */
   yawRad?: number;
+  /** Phase 4 pose override hint (carried / fall / peek / petHappy) */
+  poseHint?: SpritePoseHint;
 }
 
 export type SpriteRenderParams = SpriteRenderOptions;
@@ -86,7 +89,54 @@ const BESPOKE_SPRITES = [
 ] as const;
 
 const imageCache = new Map<string, HTMLImageElement>();
+const customImageCache = new Map<string, { dataUrl: string; img: HTMLImageElement }>();
 let preloadStarted = false;
+
+const PHASE4_PREVIEW_FALLBACK: Record<string, string> = {
+  carried: './sprites/a3/paw_both.png',
+  fall: './sprites/a3/stretch.png',
+  peek: './sprites/a3/sit_neat.png',
+  pet_happy: './sprites/a3/pant.png',
+};
+
+export function setCustomSprites(map: Record<string, string>): void {
+  const nextKeys = new Set(Object.keys(map));
+  for (const existingKey of customImageCache.keys()) {
+    if (!nextKeys.has(existingKey)) {
+      customImageCache.delete(existingKey);
+    }
+  }
+  for (const [key, dataUrl] of Object.entries(map)) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) continue;
+    const prev = customImageCache.get(key);
+    if (prev && prev.dataUrl === dataUrl) continue;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = dataUrl;
+    customImageCache.set(key, { dataUrl, img });
+  }
+}
+
+export function getSpritePreviewUrl(key: string): string {
+  const custom = customImageCache.get(key);
+  if (custom?.dataUrl) {
+    return custom.dataUrl;
+  }
+  return PHASE4_PREVIEW_FALLBACK[key] ?? `./sprites/a3/${key}.png`;
+}
+
+function isCustomSpriteReady(key: string): boolean {
+  const custom = customImageCache.get(key);
+  return Boolean(custom && custom.img.complete && custom.img.naturalWidth > 0);
+}
+
+function resolveSpriteImage(key: string): HTMLImageElement | undefined {
+  const custom = customImageCache.get(key);
+  if (custom && custom.img.complete && custom.img.naturalWidth > 0) {
+    return custom.img;
+  }
+  return imageCache.get(key);
+}
 
 export function preloadSprites(): void {
   if (preloadStarted) return;
@@ -160,6 +210,7 @@ export function renderSpritePomeranian(
     showBubbles = false,
     isChewingToy = false,
     yawRad,
+    poseHint,
   } = opts;
 
   ctx.save();
@@ -186,7 +237,47 @@ export function renderSpritePomeranian(
     isChewingToy &&
     (action === 'pant' || action === 'sit' || action === 'idle' || action === 'lieDown');
 
-  if (isChewPose) {
+  if (poseHint === 'carried') {
+    const cycle = 900;
+    const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
+    spriteKey = isCustomSpriteReady('carried') ? 'carried' : 'paw_both';
+    mirror = cosY < 0;
+    tiltRad = Math.sin(phase * Math.PI * 2) * 0.085;
+    bounceY = Math.sin(phase * Math.PI * 4) * 0.015 * sizePx;
+    scaleX = 0.86;
+    scaleY = 0.86;
+    shadowScale = 0.35;
+  } else if (poseHint === 'fall') {
+    spriteKey = isCustomSpriteReady('fall') ? 'fall' : 'stretch';
+    mirror = cosY < 0;
+    tiltRad = (mirror ? -1 : 1) * 0.16 + Math.sin(timeMs * 0.018) * 0.075;
+    scaleX = 0.84;
+    scaleY = 0.84;
+    shadowScale = 0.4;
+  } else if (poseHint === 'peek') {
+    const cycle = 1800;
+    const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
+    const sway = Math.sin(phase * Math.PI * 2);
+    spriteKey = isCustomSpriteReady('peek') ? 'peek' : 'sit_neat';
+    mirror = cosY < 0;
+    const uniform = 0.84 * (1 + sway * 0.012);
+    scaleX = uniform;
+    scaleY = uniform;
+    tiltRad = sway * 0.045;
+    shadowScale = uniform;
+  } else if (poseHint === 'petHappy') {
+    const cycle = 480;
+    const phase = (((timeMs % cycle) + cycle) % cycle) / cycle;
+    const hop = Math.abs(Math.sin(phase * Math.PI * 2));
+    spriteKey = isCustomSpriteReady('pet_happy') ? 'pet_happy' : 'pant';
+    mirror = cosY > 0.25;
+    bounceY = -hop * 0.03 * sizePx;
+    const uniform = 0.85 * (1 + hop * 0.016);
+    scaleX = uniform;
+    scaleY = uniform;
+    tiltRad = Math.sin(phase * Math.PI * 4) * 0.04;
+    shadowScale = 0.85 * (1 - hop * 0.1);
+  } else if (isChewPose) {
     const cyc = ACTION_CYCLE_MS[action];
     const phase = (((tEff % cyc) + cyc) % cyc) / cyc;
     spriteKey = 'stretch';
@@ -398,10 +489,10 @@ export function renderSpritePomeranian(
     ctx.fill();
   }
 
-  const primaryImg = imageCache.get(spriteKey);
+  const primaryImg = resolveSpriteImage(spriteKey);
   const primaryReady = Boolean(primaryImg && primaryImg.complete && primaryImg.naturalWidth > 0);
   const fallbackMeta = CANONICAL_MAP[activeDir];
-  const fallbackImg = !primaryReady ? imageCache.get(`sit_${fallbackMeta.canon}`) : undefined;
+  const fallbackImg = !primaryReady ? resolveSpriteImage(`sit_${fallbackMeta.canon}`) : undefined;
   const fallbackReady = Boolean(fallbackImg && fallbackImg.complete && fallbackImg.naturalWidth > 0);
 
   if (primaryReady && primaryImg) {

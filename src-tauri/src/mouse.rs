@@ -368,6 +368,46 @@ mod platform {
         }
     }
 
+    unsafe fn apply_macos_app_activation(window: &WebviewWindow) {
+        let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+        if !ns_app_cls.is_null() {
+            let sel_shared = sel_registerName(c"sharedApplication".as_ptr());
+            let msg_get_id: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let ns_app = msg_get_id(ns_app_cls, sel_shared);
+            if !ns_app.is_null() {
+                let sel_activate = sel_registerName(c"activateIgnoringOtherApps:".as_ptr());
+                let msg_bool: unsafe extern "C" fn(*mut c_void, *mut c_void, bool) =
+                    std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+                msg_bool(ns_app, sel_activate, true);
+            }
+        }
+
+        if let Some(ns_win) = ns_window_ptr(window) {
+            let sel_make_key = sel_registerName(c"makeKeyAndOrderFront:".as_ptr());
+            let msg_id: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            msg_id(ns_win, sel_make_key, std::ptr::null_mut());
+        }
+    }
+
+    pub fn activate_macos_app_for_window(window: &WebviewWindow) {
+        unsafe {
+            if pthread_main_np() != 0 {
+                apply_macos_app_activation(window);
+            } else {
+                let win = window.clone();
+                if let Err(e) = window.run_on_main_thread(move || {
+                    apply_macos_app_activation(&win);
+                }) {
+                    eprintln!(
+                        "[pom-cursor] activate_macos_app_for_window run_on_main_thread failed: {e}"
+                    );
+                }
+            }
+        }
+    }
+
     pub fn main_display_bounds() -> CGRect {
         unsafe { CGDisplayBounds(CGMainDisplayID()) }
     }
@@ -765,8 +805,9 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 pub use platform::{
-    active_display_bounds_for_point, configure_macos_overlay_window, main_display_bounds,
-    set_macos_overlay_frame, set_macos_overlay_ignores_mouse, CGPoint, CGRect, CGSize,
+    activate_macos_app_for_window, active_display_bounds_for_point, configure_macos_overlay_window,
+    main_display_bounds, set_macos_overlay_frame, set_macos_overlay_ignores_mouse, CGPoint,
+    CGRect, CGSize,
 };
 
 static LAST_CURSOR_LOCAL: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);

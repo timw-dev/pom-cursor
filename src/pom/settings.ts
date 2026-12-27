@@ -15,6 +15,9 @@ export const BONE_COLORS: readonly BoneColor[] = ['#F8EED8', '#FFD6E0', '#C9F2E3
 
 export const MAX_CUSTOM_SOUND_DATA_URL_LEN = 2_200_000;
 export const MAX_CUSTOM_SOUND_NAME_LEN = 80;
+export const MAX_CUSTOM_SPRITES = 40;
+export const MAX_CUSTOM_SPRITE_DATA_URL_LEN = 450_000;
+const CUSTOM_SPRITE_KEY_RE = /^[a-z0-9_]{1,32}$/i;
 
 export interface PomSettings {
   lang: Lang;
@@ -39,6 +42,9 @@ export interface PomSettings {
   soundVolume: number;
   customSoundName: string | null;
   customSoundDataUrl: string | null;
+  customSprites: Record<string, string>;
+  customYipDataUrl: string | null;
+  customYawnDataUrl: string | null;
   runAtStartup: boolean;
   hotkey: string;
 }
@@ -66,6 +72,9 @@ export const DEFAULT_SETTINGS: PomSettings = {
   soundVolume: 1.5,
   customSoundName: null,
   customSoundDataUrl: null,
+  customSprites: {},
+  customYipDataUrl: null,
+  customYawnDataUrl: null,
   runAtStartup: true,
   hotkey: 'CommandOrControl+Shift+P',
 };
@@ -109,6 +118,38 @@ export function clampSettings(raw: Partial<PomSettings>): PomSettings {
     merged.customSoundDataUrl = null;
     merged.customSoundName = null;
   }
+
+  merged.customYipDataUrl =
+    typeof merged.customYipDataUrl === 'string' &&
+    merged.customYipDataUrl.startsWith('data:audio/') &&
+    merged.customYipDataUrl.length <= MAX_CUSTOM_SOUND_DATA_URL_LEN
+      ? merged.customYipDataUrl
+      : null;
+
+  merged.customYawnDataUrl =
+    typeof merged.customYawnDataUrl === 'string' &&
+    merged.customYawnDataUrl.startsWith('data:audio/') &&
+    merged.customYawnDataUrl.length <= MAX_CUSTOM_SOUND_DATA_URL_LEN
+      ? merged.customYawnDataUrl
+      : null;
+
+  const cleanSprites: Record<string, string> = {};
+  if (raw.customSprites && typeof raw.customSprites === 'object' && !Array.isArray(raw.customSprites)) {
+    let count = 0;
+    for (const [k, v] of Object.entries(raw.customSprites)) {
+      if (count >= MAX_CUSTOM_SPRITES) break;
+      if (
+        CUSTOM_SPRITE_KEY_RE.test(k) &&
+        typeof v === 'string' &&
+        v.startsWith('data:image/') &&
+        v.length <= MAX_CUSTOM_SPRITE_DATA_URL_LEN
+      ) {
+        cleanSprites[k] = v;
+        count += 1;
+      }
+    }
+  }
+  merged.customSprites = cleanSprites;
 
   if (!BALL_COLORS.includes(merged.ballColor)) merged.ballColor = DEFAULT_SETTINGS.ballColor;
   if (!BONE_COLORS.includes(merged.boneColor)) merged.boneColor = DEFAULT_SETTINGS.boneColor;

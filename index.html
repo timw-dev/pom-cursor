@@ -20,9 +20,10 @@
           <h1 id="txt-app-title">Pom Cursor</h1>
         </div>
 
-        <nav class="segmented" role="tablist" aria-label="Views">
+        <nav class="segmented seg-tabs" role="tablist" aria-label="Views">
           <button type="button" id="tab-btn-settings" class="seg-btn is-active" role="tab" aria-selected="true" data-tab="settings">Cài đặt</button>
           <button type="button" id="tab-btn-tricks" class="seg-btn" role="tab" aria-selected="false" data-tab="tricks">Hành động</button>
+          <button type="button" id="tab-custom" class="seg-btn" role="tab" aria-selected="false" data-tab="custom">Tùy biến Pet</button>
         </nav>
 
         <div class="segmented" role="group" aria-label="Language">
@@ -320,6 +321,62 @@
             </div>
 
             <div id="tricks-grid" class="tricks-grid" role="group" aria-label="16 Pomeranian tricks"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Custom Pet Studio -->
+      <section id="panel-custom" class="custom-layout" hidden>
+        <div class="card custom-card">
+          <div class="custom-top">
+            <div>
+              <h2 id="txt-custom-title" class="card-title">Tùy biến Pet</h2>
+              <p id="txt-custom-intro" class="preview-hint">Thay ảnh từng tư thế hoặc nhập cả bộ để tạo chú cún của riêng bạn</p>
+            </div>
+            <div class="custom-actions">
+              <input id="custom-pack-input" type="file" accept="application/json,.json" hidden />
+              <button type="button" id="btn-import-pack" class="mini-btn">Nhập bộ (.json)</button>
+              <button type="button" id="btn-export-pack" class="mini-btn">Xuất bộ (.json)</button>
+              <button type="button" id="btn-reset-all-custom" class="mini-btn mini-btn-danger">Đặt lại tất cả</button>
+            </div>
+          </div>
+
+          <p id="custom-pack-error" class="inline-error custom-pack-error" hidden></p>
+
+          <input id="custom-pose-file-input" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden />
+          <div id="custom-pose-grid" class="custom-pose-grid" role="group" aria-label="Custom poses"></div>
+
+          <div class="custom-audio-section">
+            <h3 id="txt-custom-audio-title" class="custom-subtitle">Âm thanh tương tác riêng</h3>
+            <div class="custom-audio-grid">
+              <div class="custom-audio-card">
+                <div class="custom-audio-head">
+                  <span id="txt-custom-yip" class="row-label">Tiếng mừng / Vuốt ve</span>
+                  <span id="custom-yip-pill" class="sound-pill is-default">Mặc định</span>
+                </div>
+                <div class="custom-audio-btns">
+                  <input id="custom-yip-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
+                  <button type="button" id="btn-choose-yip" class="mini-btn">Chọn file</button>
+                  <button type="button" id="btn-test-yip" class="mini-btn">Nghe thử</button>
+                  <button type="button" id="btn-reset-yip" class="mini-btn" hidden>Mặc định</button>
+                </div>
+                <p id="custom-yip-error" class="inline-error" hidden></p>
+              </div>
+
+              <div class="custom-audio-card">
+                <div class="custom-audio-head">
+                  <span id="txt-custom-yawn" class="row-label">Tiếng ngáp</span>
+                  <span id="custom-yawn-pill" class="sound-pill is-default">Mặc định</span>
+                </div>
+                <div class="custom-audio-btns">
+                  <input id="custom-yawn-input" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a" hidden />
+                  <button type="button" id="btn-choose-yawn" class="mini-btn">Chọn file</button>
+                  <button type="button" id="btn-test-yawn" class="mini-btn">Nghe thử</button>
+                  <button type="button" id="btn-reset-yawn" class="mini-btn" hidden>Mặc định</button>
+                </div>
+                <p id="custom-yawn-error" class="inline-error" hidden></p>
+              </div>
+            </div>
           </div>
         </div>
       </section>
