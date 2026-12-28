@@ -14,6 +14,8 @@ pub struct MouseStatePayload {
     pub wheel_delta: i32,
     pub double_click: bool,
     pub display_id: u32,
+    #[serde(rename = "floorInset")]
+    pub floor_inset: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -563,6 +565,16 @@ mod platform {
                 self.current_display_id,
             )
         }
+
+        pub fn floor_inset(&self) -> f64 {
+            0.0
+        }
+
+        pub fn on_wake_from_idle(&mut self, _app: &AppHandle) {}
+    }
+
+    pub fn windows_taskbar_inset_logical(_app: &AppHandle) -> f64 {
+        0.0
     }
 
     pub fn init_mouse_hook() {
@@ -644,18 +656,23 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::DesktopBounds;
+    use super::{compute_taskbar_inset_logical, DesktopBounds};
+    use std::ffi::c_void;
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::thread;
-    use windows_sys::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, POINT, WPARAM};
+    use std::time::{Duration, Instant};
+    use tauri::Manager;
+    use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-        SetWindowsHookExW, TranslateMessage, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_MOUSE_LL, WM_MOUSEWHEEL,
+        CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IsIconic,
+        IsWindowVisible, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
+        TranslateMessage, HWND_TOPMOST, MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE,
+        SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WH_MOUSE_LL, WM_MOUSEWHEEL,
     };
 
     static WHEEL_DELTA_ACCUM: AtomicI32 = AtomicI32::new(0);
@@ -703,7 +720,69 @@ mod platform {
         }
     }
 
-    pub fn sample_cursor_global(scale_factor: f64, win_x_phys: f64, win_y_phys: f64) -> (f64, f64, bool, bool, bool, i32) {
+    pub fn ensure_windows_overlay_topmost(window: &tauri::WebviewWindow) {
+        let Ok(raw_hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = raw_hwnd.0 as HWND;
+        if hwnd.is_null() {
+            return;
+        }
+        let bounds = desktop_bounds();
+        unsafe {
+            if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                bounds.x as i32,
+                bounds.y as i32,
+                bounds.width as i32,
+                bounds.height as i32,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+
+    pub fn windows_taskbar_inset_logical(app: &tauri::AppHandle) -> f64 {
+        let sf = app
+            .get_webview_window("overlay")
+            .and_then(|ov| ov.scale_factor().ok())
+            .unwrap_or(1.0)
+            .max(1.0);
+        unsafe {
+            let mut work_rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let ok = SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                (&mut work_rect as *mut RECT).cast::<c_void>(),
+                0,
+            );
+            let screen_h = GetSystemMetrics(SM_CYSCREEN);
+            if ok == 0 {
+                return 48.0;
+            }
+            compute_taskbar_inset_logical(screen_h, work_rect.bottom, sf)
+        }
+    }
+
+    pub fn sample_cursor_global(
+        scale_factor: f64,
+        win_x_phys: f64,
+        win_y_phys: f64,
+    ) -> (f64, f64, bool, bool, bool, i32) {
+        let (wx, wy) = if win_x_phys <= -16000.0 || win_y_phys <= -16000.0 {
+            let b = desktop_bounds();
+            (b.x, b.y)
+        } else {
+            (win_x_phys, win_y_phys)
+        };
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
             let _ = GetCursorPos(&mut pt);
@@ -714,8 +793,8 @@ mod platform {
 
             let sf = scale_factor.max(1.0);
             (
-                (pt.x as f64 - win_x_phys) / sf,
-                (pt.y as f64 - win_y_phys) / sf,
+                (pt.x as f64 - wx) / sf,
+                (pt.y as f64 - wy) / sf,
                 left,
                 right,
                 middle,
@@ -724,37 +803,87 @@ mod platform {
         }
     }
 
-    pub struct DisplayTracker;
+    pub struct DisplayTracker {
+        last_bounds: DesktopBounds,
+        last_refresh: Instant,
+        floor_inset: f64,
+    }
 
     impl DisplayTracker {
         pub fn new() -> Self {
-            Self
+            Self {
+                last_bounds: desktop_bounds(),
+                last_refresh: Instant::now() - Duration::from_secs(10),
+                floor_inset: 48.0,
+            }
+        }
+
+        pub fn floor_inset(&self) -> f64 {
+            self.floor_inset
+        }
+
+        fn refresh_overlay_and_inset(&mut self, app: &tauri::AppHandle, bounds: DesktopBounds) {
+            self.last_refresh = Instant::now();
+            self.last_bounds = bounds;
+            self.floor_inset = windows_taskbar_inset_logical(app);
+
+            if super::is_overlay_expected_visible() {
+                let app_handle = app.clone();
+                if let Err(e) = app.run_on_main_thread(move || {
+                    if let Some(ov) = app_handle.get_webview_window("overlay") {
+                        ensure_windows_overlay_topmost(&ov);
+                    }
+                }) {
+                    eprintln!(
+                        "[pom-cursor] DisplayTracker topmost refresh run_on_main_thread failed: {e}"
+                    );
+                }
+            }
+        }
+
+        pub fn on_wake_from_idle(&mut self, app: &tauri::AppHandle) {
+            let bounds = desktop_bounds();
+            self.refresh_overlay_and_inset(app, bounds);
         }
 
         pub fn sample(
             &mut self,
-            _app: &tauri::AppHandle,
+            app: &tauri::AppHandle,
             overlay: &tauri::WebviewWindow,
         ) -> (f64, f64, bool, bool, bool, i32, u32) {
+            let bounds = desktop_bounds();
+            let bounds_changed = (bounds.x - self.last_bounds.x).abs() > 0.5
+                || (bounds.y - self.last_bounds.y).abs() > 0.5
+                || (bounds.width - self.last_bounds.width).abs() > 0.5
+                || (bounds.height - self.last_bounds.height).abs() > 0.5;
+
+            if bounds_changed || self.last_refresh.elapsed() >= Duration::from_secs(1) {
+                self.refresh_overlay_and_inset(app, bounds);
+            }
+
             let sf = overlay.scale_factor().unwrap_or(1.0);
             let outer = overlay.outer_position().ok();
             let (wx, wy) = outer
                 .map(|p| (p.x as f64, p.y as f64))
-                .unwrap_or((0.0, 0.0));
+                .filter(|&(x, y)| x > -16000.0 && y > -16000.0)
+                .unwrap_or((bounds.x, bounds.y));
             let (x, y, left, right, middle, wheel) = sample_cursor_global(sf, wx, wy);
             (x, y, left, right, middle, wheel, 0)
         }
     }
 
     pub fn current_cursor_local(app: &tauri::AppHandle) -> Option<(f64, f64)> {
-        use tauri::Manager;
         let overlay = app.get_webview_window("overlay")?;
         let sf = overlay.scale_factor().unwrap_or(1.0).max(1.0);
         let (wx, wy) = overlay
             .outer_position()
             .ok()
             .map(|p| (p.x as f64, p.y as f64))
-            .unwrap_or((0.0, 0.0));
+            .filter(|&(x, y)| x > -16000.0 && y > -16000.0)
+            .unwrap_or_else(|| {
+                let b = desktop_bounds();
+                (b.x, b.y)
+            });
         let mut pt = POINT { x: 0, y: 0 };
         unsafe {
             if GetCursorPos(&mut pt) == 0 {
@@ -796,6 +925,16 @@ mod platform {
         ) -> (f64, f64, bool, bool, bool, i32, u32) {
             (400.0, 300.0, false, false, false, 0, 0)
         }
+
+        pub fn floor_inset(&self) -> f64 {
+            0.0
+        }
+
+        pub fn on_wake_from_idle(&mut self, _app: &tauri::AppHandle) {}
+    }
+
+    pub fn windows_taskbar_inset_logical(_app: &tauri::AppHandle) -> f64 {
+        0.0
     }
 
     pub fn current_cursor_local(_app: &tauri::AppHandle) -> Option<(f64, f64)> {
@@ -810,8 +949,43 @@ pub use platform::{
     CGRect, CGSize,
 };
 
+#[cfg(windows)]
+pub use platform::ensure_windows_overlay_topmost;
+
 static LAST_CURSOR_LOCAL: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
 static WAKE_POLLER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static OVERLAY_EXPECTED_VISIBLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_overlay_expected_visible(visible: bool) {
+    OVERLAY_EXPECTED_VISIBLE.store(visible, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_overlay_expected_visible() -> bool {
+    OVERLAY_EXPECTED_VISIBLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[allow(dead_code)]
+pub(crate) fn compute_taskbar_inset_logical(
+    screen_h: i32,
+    work_bottom: i32,
+    scale_factor: f64,
+) -> f64 {
+    if screen_h <= 0 || work_bottom >= screen_h {
+        return 48.0;
+    }
+    let sf = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor.max(1.0)
+    } else {
+        1.0
+    };
+    (((screen_h - work_bottom).max(0) as f64) / sf).clamp(0.0, 96.0)
+}
+
+#[allow(dead_code)]
+pub fn windows_taskbar_inset_logical(app: &AppHandle) -> f64 {
+    platform::windows_taskbar_inset_logical(app)
+}
 
 pub fn wake_mouse_poller() {
     WAKE_POLLER.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -843,6 +1017,7 @@ pub fn start_mouse_poller(app: AppHandle) {
         let mut last_left_down_ts: Option<Instant> = None;
         let mut last_left_down_pos = (0.0_f64, 0.0_f64);
         let mut last_activity = Instant::now();
+        let mut was_idle = false;
 
         loop {
             let Some(overlay) = app.get_webview_window("overlay") else {
@@ -850,7 +1025,8 @@ pub fn start_mouse_poller(app: AppHandle) {
                 continue;
             };
 
-            if !overlay.is_visible().unwrap_or(false) {
+            let visible = overlay.is_visible().unwrap_or(false);
+            if !visible && !is_overlay_expected_visible() {
                 thread::sleep(Duration::from_millis(80));
                 continue;
             }
@@ -861,7 +1037,8 @@ pub fn start_mouse_poller(app: AppHandle) {
             if let Ok(mut guard) = LAST_CURSOR_LOCAL.lock() {
                 *guard = Some((x, y));
             }
-            if WAKE_POLLER.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            let woke_by_signal = WAKE_POLLER.swap(false, std::sync::atomic::Ordering::Relaxed);
+            if woke_by_signal {
                 last_activity = Instant::now();
             }
 
@@ -896,8 +1073,13 @@ pub fn start_mouse_poller(app: AppHandle) {
                 last_activity = Instant::now();
             }
 
+            if (active || woke_by_signal) && was_idle {
+                tracker.on_wake_from_idle(&app);
+            }
+
             // Pause emission after 22s idle for ~0% CPU until cursor wakes up
             if last_activity.elapsed() <= Duration::from_secs(22) {
+                was_idle = false;
                 let payload = MouseStatePayload {
                     x,
                     y,
@@ -907,12 +1089,31 @@ pub fn start_mouse_poller(app: AppHandle) {
                     wheel_delta,
                     double_click,
                     display_id,
+                    floor_inset: tracker.floor_inset(),
                 };
                 let _ = app.emit_to("overlay", "mouse-state", payload);
                 thread::sleep(Duration::from_millis(16)); // ~60Hz
             } else {
+                was_idle = true;
                 thread::sleep(Duration::from_millis(120));
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_taskbar_inset_logical;
+
+    #[test]
+    fn taskbar_inset_calculates_logical_height_and_fallbacks() {
+        assert_eq!(compute_taskbar_inset_logical(1080, 1032, 1.0), 48.0);
+        assert_eq!(compute_taskbar_inset_logical(2160, 2064, 2.0), 48.0);
+        assert_eq!(compute_taskbar_inset_logical(1080, 1040, 1.0), 40.0);
+        // Full-screen work area or invalid screen height falls back to 48.0
+        assert_eq!(compute_taskbar_inset_logical(1080, 1080, 1.0), 48.0);
+        assert_eq!(compute_taskbar_inset_logical(0, 0, 1.0), 48.0);
+        // Clamped to max 96.0
+        assert_eq!(compute_taskbar_inset_logical(1080, 900, 1.0), 96.0);
+    }
 }

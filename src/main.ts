@@ -449,6 +449,20 @@ const isOverlayMode = urlParams.get('view') === 'overlay';
 
 let settings: PomSettings = { ...DEFAULT_SETTINGS };
 
+function buildExtraPetSettings(base: PomSettings, extraCfg: ExtraPetConfig): PomSettings {
+  return {
+    ...base,
+    companionMode: extraCfg.companionMode,
+    petSize: extraCfg.petSize,
+    idleBehavior: extraCfg.idleBehavior,
+    activePetId: extraCfg.petPackId,
+    pointerMode:
+      extraCfg.companionMode === 'cursor' && base.pointerMode === 'pet'
+        ? 'bone'
+        : base.pointerMode,
+  };
+}
+
 // ============================================================================
 // MODE A: TRANSPARENT FULL-VIEWPORT DESKTOP OVERLAY (?view=overlay)
 // ============================================================================
@@ -491,6 +505,7 @@ async function initOverlayMode(): Promise<void> {
   engine.petPackId = settings.activePetId;
   let lastOverlayRenderTs = 0;
   let nativeToyCursorSupported = false;
+  let lastFloorInset = 0;
 
   interface ExtraPetSlot {
     configId: string;
@@ -500,18 +515,13 @@ async function initOverlayMode(): Promise<void> {
   }
   const extraPool: ExtraPetSlot[] = [];
 
-  function makeExtraSettings(extraCfg: ExtraPetConfig): PomSettings {
-    return {
-      ...settings,
-      companionMode: extraCfg.companionMode,
-      petSize: extraCfg.petSize,
-      idleBehavior: extraCfg.idleBehavior,
-      activePetId: extraCfg.petPackId,
-      pointerMode:
-        extraCfg.companionMode === 'cursor' && settings.pointerMode === 'pet'
-          ? 'bone'
-          : settings.pointerMode,
-    };
+  function isNativeToyCursorActive(): boolean {
+    return (
+      nativeToyCursorSupported &&
+      ((settings.companionMode === 'cursor' &&
+        (settings.pointerMode === 'bone' || settings.pointerMode === 'ball')) ||
+        (settings.companionMode === 'wander' && settings.wanderTool === 'toy'))
+    );
   }
 
   async function refreshNeededPetPacks(): Promise<void> {
@@ -537,18 +547,20 @@ async function initOverlayMode(): Promise<void> {
 
     const w = Math.max(80, window.innerWidth);
     const h = Math.max(80, window.innerHeight);
+    const toyCursorActive = isNativeToyCursorActive();
 
     desired.forEach((ep, idx) => {
       let slot = extraPool.find((s) => s.configId === ep.id);
       if (!slot) {
         const extraEngine = new PomEngine(w, h, true);
         extraEngine.setIdleAudioEnabled(true);
-        const offsetAngle = ((idx + 1) * Math.PI) / 3;
-        extraEngine.petX = Math.max(
-          28,
-          Math.min(w - 28, w * (0.28 + 0.16 * idx) + Math.cos(offsetAngle) * 48),
-        );
-        extraEngine.petY = Math.max(28, h - Math.max(22, ep.petSize * 0.42));
+        extraEngine.setFloorInset(lastFloorInset);
+        const offset = (idx + 1) * 64 * (idx % 2 === 0 ? 1 : -1);
+        const minSpawnX = Math.min(60, w * 0.5);
+        const maxSpawnX = Math.max(minSpawnX, Math.min(w - 60, 1400));
+        extraEngine.petX = Math.max(minSpawnX, Math.min(maxSpawnX, engine.petX + offset));
+        const floorY = Math.max(32, h - lastFloorInset - Math.max(22, ep.petSize * 0.42));
+        extraEngine.petY = floorY;
 
         const extraCanvas = document.createElement('canvas');
         extraCanvas.className = 'overlay-pet';
@@ -561,7 +573,8 @@ async function initOverlayMode(): Promise<void> {
       }
       slot.engine.petPackId = ep.petPackId;
       slot.engine.resize(w, h);
-      slot.engine.setNativeToyCursorActive(true);
+      slot.engine.setFloorInset(lastFloorInset);
+      slot.engine.setNativeToyCursorActive(toyCursorActive);
       prepareHiDpiCanvas(slot.canvas, ep.petSize);
       slot.lastRenderTs = 0;
     });
@@ -579,12 +592,11 @@ async function initOverlayMode(): Promise<void> {
   }
 
   function syncNativeToyCursor(): void {
-    engine.setNativeToyCursorActive(
-      nativeToyCursorSupported &&
-        ((settings.companionMode === 'cursor' &&
-          (settings.pointerMode === 'bone' || settings.pointerMode === 'ball')) ||
-          (settings.companionMode === 'wander' && settings.wanderTool === 'toy')),
-    );
+    const active = isNativeToyCursorActive();
+    engine.setNativeToyCursorActive(active);
+    for (const slot of extraPool) {
+      slot.engine.setNativeToyCursorActive(active);
+    }
   }
   syncNativeToyCursor();
 
@@ -612,6 +624,7 @@ async function initOverlayMode(): Promise<void> {
     wheelDelta?: number;
     doubleClick?: boolean;
     displayId?: number;
+    floorInset?: number;
   }
 
   interface WindowRectPayload {
@@ -740,6 +753,13 @@ async function initOverlayMode(): Promise<void> {
       if (payload.displayId !== undefined) {
         lastDisplayId = payload.displayId;
       }
+      if (typeof payload.floorInset === 'number' && Number.isFinite(payload.floorInset)) {
+        lastFloorInset = payload.floorInset;
+        engine.setFloorInset(lastFloorInset);
+        for (const slot of extraPool) {
+          slot.engine.setFloorInset(lastFloorInset);
+        }
+      }
 
       const menuOpen = !petContextMenu.hidden;
       if (menuOpen) {
@@ -810,6 +830,18 @@ async function initOverlayMode(): Promise<void> {
       ) {
         unlockAudio();
         engine.callPetTo(payload.x, payload.y, settings);
+        if (settings.cursorMode === 'illustrated') {
+          extraPool.forEach((slot, idx) => {
+            const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+            if (!cfg) return;
+            const offset = (idx + 1) * 56 * (idx % 2 === 0 ? 1 : -1);
+            slot.engine.callPetTo(
+              payload.x + offset,
+              payload.y,
+              buildExtraPetSettings(settings, cfg),
+            );
+          });
+        }
       }
     });
 
@@ -842,6 +874,12 @@ async function initOverlayMode(): Promise<void> {
       }
       if (settings.companionMode !== 'wander' || !settings.windowPerchEnabled) {
         engine.setWanderPlatform(null, false);
+      }
+      for (const slot of extraPool) {
+        const epCfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+        if (epCfg?.companionMode !== 'wander' || !settings.windowPerchEnabled) {
+          slot.engine.setWanderPlatform(null, false);
+        }
       }
       if (
         settings.companionMode !== 'wander' ||
@@ -1009,7 +1047,7 @@ async function initOverlayMode(): Promise<void> {
           continue;
         }
         slot.canvas.hidden = false;
-        const extraSettings = makeExtraSettings(cfg);
+        const extraSettings = buildExtraPetSettings(settings, cfg);
         slot.engine.step(dtMs / 1000, dtMs, now, extraSettings);
         activeExtras.push({ slot, cfg, extraSettings });
       }
@@ -1417,24 +1455,86 @@ async function initSettingsWindow(): Promise<void> {
   engine.petPackId = settings.activePetId;
   let lastPreviewRenderTs = 0;
 
+  interface PreviewExtraSlot {
+    configId: string;
+    engine: PomEngine;
+    canvas: HTMLCanvasElement;
+    lastRenderTs: number;
+  }
+  const previewExtraPool: PreviewExtraSlot[] = [];
+
+  function syncPreviewExtraPool(): void {
+    const allowExtras =
+      settings.cursorMode === 'illustrated' && settings.extraPets.length > 0;
+    const desired = allowExtras ? settings.extraPets.slice(0, MAX_EXTRA_PETS) : [];
+    const desiredIds = new Set(desired.map((ep) => ep.id));
+
+    for (let i = previewExtraPool.length - 1; i >= 0; i--) {
+      if (!desiredIds.has(previewExtraPool[i].configId)) {
+        previewExtraPool[i].canvas.remove();
+        previewExtraPool.splice(i, 1);
+      }
+    }
+
+    const w = Math.max(80, previewArena.clientWidth || 380);
+    const h = Math.max(80, previewArena.clientHeight || 380);
+
+    desired.forEach((ep, idx) => {
+      let slot = previewExtraPool.find((s) => s.configId === ep.id);
+      if (!slot) {
+        const extraEngine = new PomEngine(w, h, true);
+        extraEngine.setIdleAudioEnabled(false);
+        const offset = (idx + 1) * 44 * (idx % 2 === 0 ? 1 : -1);
+        extraEngine.petX = Math.max(28, Math.min(w - 28, engine.petX + offset));
+        const previewExtraCfg = getPreviewSettings(buildExtraPetSettings(settings, ep));
+        extraEngine.petY = Math.max(32, h - Math.max(22, previewExtraCfg.petSize * 0.42));
+
+        const extraCanvas = document.createElement('canvas');
+        extraCanvas.className = 'preview-pet';
+        extraCanvas.setAttribute('aria-hidden', 'true');
+        previewArena.appendChild(extraCanvas);
+        slot = { configId: ep.id, engine: extraEngine, canvas: extraCanvas, lastRenderTs: 0 };
+        previewExtraPool.push(slot);
+      }
+      slot.engine.petPackId = ep.petPackId;
+      slot.engine.resize(w, h);
+      const previewExtraCfg = getPreviewSettings(buildExtraPetSettings(settings, ep));
+      slot.canvas.style.width = `${previewExtraCfg.petSize}px`;
+      slot.canvas.style.height = `${previewExtraCfg.petSize}px`;
+      prepareHiDpiCanvas(slot.canvas, previewExtraCfg.petSize);
+      slot.lastRenderTs = 0;
+    });
+  }
+
   let mockX = 56;
   let mockY = 162;
 
   function syncMockWindowPlatform(shaken = false): void {
     const isWander = settings.companionMode === 'wander' && settings.cursorMode !== 'normal';
-    if (!isWander) {
-      engine.setWanderPlatform(null, false);
-      return;
-    }
     const arenaW = previewArena.clientWidth || 380;
     const arenaH = previewArena.clientHeight || 380;
     const winW = mockWindow.offsetWidth || 210;
     const winH = mockWindow.offsetHeight || 106;
     mockX = Math.max(12, Math.min(arenaW - winW - 12, mockX));
     mockY = Math.max(72, Math.min(arenaH - winH - 48, mockY));
-    mockWindow.style.left = `${mockX}px`;
-    mockWindow.style.top = `${mockY}px`;
-    engine.setWanderPlatform({ x: mockX, y: mockY, width: winW, height: winH }, shaken);
+    const plat = { x: mockX, y: mockY, width: winW, height: winH };
+
+    if (!isWander) {
+      engine.setWanderPlatform(null, false);
+    } else {
+      mockWindow.style.left = `${mockX}px`;
+      mockWindow.style.top = `${mockY}px`;
+      engine.setWanderPlatform(plat, shaken);
+    }
+
+    for (const slot of previewExtraPool) {
+      const epCfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+      if (isWander && epCfg?.companionMode === 'wander' && settings.windowPerchEnabled) {
+        slot.engine.setWanderPlatform(plat, shaken);
+      } else {
+        slot.engine.setWanderPlatform(null, false);
+      }
+    }
   }
 
   // Action Studio Events wired once (frame slots & list rows bind dynamically)
@@ -1668,8 +1768,7 @@ async function initSettingsWindow(): Promise<void> {
     txtSquadPrimaryBadge.textContent = t.squadPrimaryBadge;
     btnEditPrimaryPet.textContent = t.btnEditPet;
     btnAddExtraPet.textContent = t.btnAddExtraPet;
-    btnAddExtraPet.disabled =
-      settings.cursorMode === 'smooth3d' || settings.extraPets.length >= MAX_EXTRA_PETS;
+    btnAddExtraPet.disabled = settings.extraPets.length >= MAX_EXTRA_PETS;
     squad3dHint.textContent = t.squad3dHint;
     squad3dHint.hidden = settings.cursorMode !== 'smooth3d';
     squadEmptyHint.textContent = t.squadEmptyHint;
@@ -1806,7 +1905,7 @@ async function initSettingsWindow(): Promise<void> {
           const nextSize = Math.min(240, Math.max(32, Number(sizeRange.value) || 64));
           ep.petSize = nextSize;
           sizeLabel.textContent = `${t.squadSizeLabel}: ${nextSize}px`;
-          void saveSettings(settings);
+          enqueueSaveSettings(settings);
           if (isTauri()) {
             void emit('pom-extra-sync', { extraPets: settings.extraPets }).catch(() => {});
           }
@@ -1852,6 +1951,7 @@ async function initSettingsWindow(): Promise<void> {
     previewPet.style.display = isNormal ? 'none' : 'block';
     previewPet.style.width = `${previewCfg.petSize}px`;
     previewPet.style.height = `${previewCfg.petSize}px`;
+    syncPreviewExtraPool();
     syncMockWindowPlatform(false);
 
     // Pet Studio Tab (Unified Character & Action Viewer + Editor)
@@ -2171,10 +2271,39 @@ async function initSettingsWindow(): Promise<void> {
     lastPreviewRenderTs = 0;
   }
 
+  let saveInFlight = false;
+  let pendingSaveSettings: PomSettings | null = null;
+
+  function cloneSettingsSnapshot(src: PomSettings): PomSettings {
+    return {
+      ...src,
+      customSprites: { ...src.customSprites },
+      actionSoundsEnabled: { ...src.actionSoundsEnabled },
+      extraPets: src.extraPets.map((ep) => ({ ...ep })),
+    };
+  }
+
+  function enqueueSaveSettings(snapshot: PomSettings): void {
+    const cloned = cloneSettingsSnapshot(snapshot);
+    if (saveInFlight) {
+      pendingSaveSettings = cloned;
+      return;
+    }
+    saveInFlight = true;
+    void saveSettings(cloned).finally(() => {
+      saveInFlight = false;
+      if (pendingSaveSettings) {
+        const next = pendingSaveSettings;
+        pendingSaveSettings = null;
+        enqueueSaveSettings(next);
+      }
+    });
+  }
+
   function persistAndSync(): void {
     engine.petPackId = settings.activePetId;
     syncUi();
-    void saveSettings(settings);
+    enqueueSaveSettings(settings);
     if (isTauri()) {
       void emit('pom-extra-sync', {
         activePetId: settings.activePetId,
@@ -2429,8 +2558,12 @@ async function initSettingsWindow(): Promise<void> {
     });
   });
   btnAddExtraPet.addEventListener('click', () => {
-    if (settings.cursorMode === 'smooth3d' || settings.extraPets.length >= MAX_EXTRA_PETS) {
+    if (settings.extraPets.length >= MAX_EXTRA_PETS) {
       return;
+    }
+    if (settings.cursorMode !== 'illustrated') {
+      settings.cursorMode = 'illustrated';
+      lastPetRenderMode = 'illustrated';
     }
     const existingIds = new Set(settings.extraPets.map((ep) => ep.id));
     let nextNum = settings.extraPets.length + 1;
@@ -2439,7 +2572,7 @@ async function initSettingsWindow(): Promise<void> {
       ...settings.extraPets,
       {
         id: `extra-${nextNum}`,
-        name: settings.lang === 'vi' ? `Bé #${nextNum + 1}` : `Pup #${nextNum + 1}`,
+        name: settings.lang === 'vi' ? `Bé ${nextNum + 1}` : `Pup ${nextNum + 1}`,
         petPackId: settings.activePetId,
         companionMode: 'wander',
         petSize: Math.max(48, Math.min(120, Math.round(settings.petSize * 0.88))),
@@ -2597,8 +2730,18 @@ async function initSettingsWindow(): Promise<void> {
   // Interactive Preview Arena Events
   previewArena.addEventListener('pointerenter', (e) => {
     const r = previewArena.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
     engine.resize(r.width, r.height);
-    engine.onPointerEnter(e.clientX - r.left, e.clientY - r.top, settings.pointerMode);
+    engine.onPointerEnter(x, y, settings.pointerMode);
+    for (const slot of previewExtraPool) {
+      const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+      const extraPtr = cfg
+        ? buildExtraPetSettings(settings, cfg).pointerMode
+        : settings.pointerMode;
+      slot.engine.resize(r.width, r.height);
+      slot.engine.onPointerEnter(x, y, extraPtr);
+    }
     syncMockWindowPlatform(false);
   });
   previewArena.addEventListener('pointermove', (e) => {
@@ -2606,6 +2749,9 @@ async function initSettingsWindow(): Promise<void> {
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
     engine.onPointerMove(x, y);
+    for (const slot of previewExtraPool) {
+      slot.engine.onPointerMove(x, y);
+    }
 
     if (settings.companionMode === 'wander' && settings.wanderTool === 'glove' && settings.cursorMode !== 'normal') {
       if (glovePointerId !== null) {
@@ -2622,6 +2768,13 @@ async function initSettingsWindow(): Promise<void> {
   previewArena.addEventListener('pointerleave', () => {
     previewArena.classList.remove('is-glove-hover');
     engine.onPointerLeave(settings.pointerMode);
+    for (const slot of previewExtraPool) {
+      const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+      const extraPtr = cfg
+        ? buildExtraPetSettings(settings, cfg).pointerMode
+        : settings.pointerMode;
+      slot.engine.onPointerLeave(extraPtr);
+    }
   });
   function openArenaContextMenu(clientX: number, clientY: number): void {
     petContextMenu.hidden = false;
@@ -2725,12 +2878,16 @@ async function initSettingsWindow(): Promise<void> {
       }
     }
 
-    if (e.button === 0) engine.onLeftClick();
-    else if (e.button === 1) {
+    if (e.button === 0) {
+      engine.onLeftClick();
+      for (const slot of previewExtraPool) slot.engine.onLeftClick();
+    } else if (e.button === 1) {
       e.preventDefault();
       engine.onMiddleClick();
+      for (const slot of previewExtraPool) slot.engine.onMiddleClick();
     } else if (e.button === 2) {
       engine.onRightClick();
+      for (const slot of previewExtraPool) slot.engine.onRightClick();
     }
   });
   function endArenaGlovePointer(e: PointerEvent): void {
@@ -2762,12 +2919,17 @@ async function initSettingsWindow(): Promise<void> {
   });
   previewArena.addEventListener('dblclick', () => {
     engine.onDoubleClick(settings);
+    for (const slot of previewExtraPool) {
+      const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+      slot.engine.onDoubleClick(cfg ? buildExtraPetSettings(settings, cfg) : settings);
+    }
   });
   previewArena.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       engine.onWheel(e.deltaY);
+      for (const slot of previewExtraPool) slot.engine.onWheel(e.deltaY);
     },
     { passive: false },
   );
@@ -3459,7 +3621,13 @@ async function initSettingsWindow(): Promise<void> {
 
   window.addEventListener('resize', () => {
     if (activeTab === 'settings') {
-      engine.resize(previewArena.clientWidth || 380, previewArena.clientHeight || 380);
+      const w = previewArena.clientWidth || 380;
+      const h = previewArena.clientHeight || 380;
+      engine.resize(w, h);
+      for (const slot of previewExtraPool) {
+        slot.engine.resize(w, h);
+        slot.lastRenderTs = 0;
+      }
       syncMockWindowPlatform(false);
     }
   });
@@ -3477,6 +3645,9 @@ async function initSettingsWindow(): Promise<void> {
     if (activeTab === 'settings') {
       const t = UI_STRINGS[settings.lang];
       if (settings.cursorMode === 'normal') {
+        for (const slot of previewExtraPool) {
+          slot.canvas.hidden = true;
+        }
         const fxCtx = prepareHiDpiCanvas(previewFx, engine.boxW, engine.boxH);
         fxCtx.clearRect(0, 0, engine.boxW, engine.boxH);
         if (lastStatusText !== t.modeNormal) {
@@ -3485,10 +3656,56 @@ async function initSettingsWindow(): Promise<void> {
         }
       } else {
         const previewCfg = getPreviewSettings(settings);
-        engine.resize(previewArena.clientWidth || 380, previewArena.clientHeight || 380);
+        const arenaW = previewArena.clientWidth || 380;
+        const arenaH = previewArena.clientHeight || 380;
+        engine.resize(arenaW, arenaH);
         engine.step(dtMs / 1000, dtMs, now, previewCfg);
 
-        const minInterval = engine.shouldThrottle4Fps() ? 240 : 0;
+        const activeExtras: Array<{
+          slot: PreviewExtraSlot;
+          cfg: ExtraPetConfig;
+          extraPreviewCfg: PomSettings;
+        }> = [];
+        if (settings.cursorMode === 'illustrated') {
+          for (const slot of previewExtraPool) {
+            const cfg = settings.extraPets.find((ep) => ep.id === slot.configId);
+            if (!cfg) {
+              slot.canvas.hidden = true;
+              continue;
+            }
+            slot.canvas.hidden = false;
+            const extraPreviewCfg = getPreviewSettings(buildExtraPetSettings(settings, cfg));
+            slot.engine.resize(arenaW, arenaH);
+            slot.engine.step(dtMs / 1000, dtMs, now, extraPreviewCfg);
+            activeExtras.push({ slot, cfg, extraPreviewCfg });
+          }
+
+          const wanderParticipants: Array<{ eng: PomEngine; cfg: PomSettings }> = [];
+          if (settings.companionMode === 'wander') {
+            wanderParticipants.push({ eng: engine, cfg: previewCfg });
+          }
+          for (const item of activeExtras) {
+            if (item.cfg.companionMode === 'wander') {
+              wanderParticipants.push({ eng: item.slot.engine, cfg: item.extraPreviewCfg });
+            }
+          }
+          for (let i = 0; i < wanderParticipants.length; i++) {
+            for (let j = i + 1; j < wanderParticipants.length; j++) {
+              const a = wanderParticipants[i];
+              const b = wanderParticipants[j];
+              if (a.eng.interactWithPeer(b.eng.petX, b.eng.petY, a.cfg, now)) {
+                b.eng.interactWithPeer(a.eng.petX, a.eng.petY, b.cfg, now);
+              }
+            }
+          }
+        } else {
+          for (const slot of previewExtraPool) {
+            slot.canvas.hidden = true;
+          }
+        }
+
+        const anyExtraActive = activeExtras.some((item) => !item.slot.engine.shouldThrottle4Fps());
+        const minInterval = engine.shouldThrottle4Fps() && !anyExtraActive ? 240 : 0;
         if (now - lastPreviewRenderTs >= minInterval) {
           lastPreviewRenderTs = now;
           const fxCtx = prepareHiDpiCanvas(previewFx, engine.boxW, engine.boxH);
@@ -3501,6 +3718,20 @@ async function initSettingsWindow(): Promise<void> {
           previewPet.style.opacity = String(engine.getEffectiveOpacity(previewCfg.opacity));
           const petCtx = prepareHiDpiCanvas(previewPet, previewCfg.petSize);
           engine.renderPet(petCtx, previewCfg, false, settings.activePetId);
+
+          for (const item of activeExtras) {
+            const { slot, cfg, extraPreviewCfg } = item;
+            slot.engine.renderFx(fxCtx, extraPreviewCfg, () => false, true);
+            slot.canvas.style.left = `${slot.engine.petX}px`;
+            slot.canvas.style.top = `${slot.engine.petY}px`;
+            slot.canvas.style.width = `${extraPreviewCfg.petSize}px`;
+            slot.canvas.style.height = `${extraPreviewCfg.petSize}px`;
+            slot.canvas.style.opacity = String(
+              slot.engine.getEffectiveOpacity(extraPreviewCfg.opacity),
+            );
+            const extraCtx = prepareHiDpiCanvas(slot.canvas, extraPreviewCfg.petSize);
+            slot.engine.renderPet(extraCtx, extraPreviewCfg, false, cfg.petPackId);
+          }
         }
 
         let statusStr = t.actions[engine.action];

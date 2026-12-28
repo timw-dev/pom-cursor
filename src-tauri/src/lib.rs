@@ -52,8 +52,10 @@ fn set_overlay_ignores_mouse(overlay: &WebviewWindow, ignores: bool) {
 }
 
 fn apply_overlay_visibility(app: &AppHandle, settings: &AppSettings) {
+    let expected_visible = settings.cursor_mode != "normal";
+    mouse::set_overlay_expected_visible(expected_visible);
     if let Some(overlay) = app.get_webview_window("overlay") {
-        if settings.cursor_mode == "normal" {
+        if !expected_visible {
             set_overlay_ignores_mouse(&overlay, true);
             let _ = overlay.hide();
         } else {
@@ -66,6 +68,8 @@ fn apply_overlay_visibility(app: &AppHandle, settings: &AppSettings) {
                 let _ = overlay.show();
                 let _ = overlay.set_ignore_cursor_events(true);
                 let _ = overlay.set_always_on_top(true);
+                #[cfg(windows)]
+                mouse::ensure_windows_overlay_topmost(&overlay);
             }
             if should_force_overlay_ignore(settings) {
                 set_overlay_ignores_mouse(&overlay, true);
@@ -242,6 +246,9 @@ fn call_pet_to_cursor(app: &AppHandle) {
     } else if let Some(overlay) = app.get_webview_window("overlay") {
         if !overlay.is_visible().unwrap_or(false) {
             apply_overlay_visibility(app, &updated);
+        } else {
+            #[cfg(windows)]
+            mouse::ensure_windows_overlay_topmost(&overlay);
         }
     }
 
@@ -292,7 +299,7 @@ fn save_settings(
         }
     }
     sync_native_cursor(&settings);
-    let _ = app.emit("settings-updated", &settings);
+    let _ = app.emit_to("overlay", "settings-updated", &settings);
     Ok(())
 }
 

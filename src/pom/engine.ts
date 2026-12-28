@@ -149,6 +149,7 @@ export class PomEngine {
   private nativeToyCursorActive = false;
 
   // Wander mode state (Phase 1)
+  private floorInset = 0;
   private wanderPlatform: WanderPlatform | null = null;
   private isPerched = false;
   private perchBlockUntil = 0;
@@ -493,8 +494,23 @@ export class PomEngine {
     this.wakeFromIdle(now);
   }
 
+  setFloorInset(px: number): void {
+    const next = Number.isFinite(px) ? clamp(px, 0, 140) : 0;
+    if (next === this.floorInset) return;
+    this.floorInset = next;
+    const newFloorY = this.getWanderFloorY(this.lastPetSize);
+    if (
+      !this.isPerched &&
+      !this.isAirborneFall &&
+      !this.isGloveDragging &&
+      !this.isClimbingWindow
+    ) {
+      this.petY = Math.min(this.petY, newFloorY);
+    }
+  }
+
   private getWanderFloorY(petSize: number): number {
-    return this.boxH - Math.max(22, petSize * 0.42);
+    return Math.max(32, this.boxH - this.floorInset - Math.max(22, petSize * 0.42));
   }
 
   private getPlatformTopY(platform: WanderPlatform, petSize: number, floorY: number): number {
