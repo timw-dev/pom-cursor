@@ -656,7 +656,7 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{compute_taskbar_inset_logical, DesktopBounds};
+    use super::{compute_taskbar_inset_logical, windows_virtual_bounds, DesktopBounds};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::thread;
@@ -706,17 +706,12 @@ mod platform {
     #[allow(dead_code)]
     pub fn desktop_bounds() -> DesktopBounds {
         unsafe {
-            let x = GetSystemMetrics(SM_XVIRTUALSCREEN) as f64;
-            let y = GetSystemMetrics(SM_YVIRTUALSCREEN) as f64;
-            let w = (GetSystemMetrics(SM_CXVIRTUALSCREEN) as f64).max(800.0);
-            let h = (GetSystemMetrics(SM_CYVIRTUALSCREEN) as f64).max(600.0);
-            DesktopBounds {
-                x,
-                y,
-                width: w,
-                height: h,
-                is_logical: false,
-            }
+            windows_virtual_bounds(
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            )
         }
     }
 
@@ -983,6 +978,21 @@ pub(crate) fn compute_taskbar_inset_logical(
 }
 
 #[allow(dead_code)]
+pub(crate) fn windows_virtual_bounds(x: i32, y: i32, w: i32, h: i32) -> DesktopBounds {
+    // Windows Explorer treats any HWND_TOPMOST window covering 100% of the
+    // monitor height as a fullscreen app and blocks the Auto-Hide Taskbar from
+    // popping up at the bottom edge; leaving a 2px strip prevents fullscreen
+    // classification while keeping coordinates and topmost sizing identical.
+    DesktopBounds {
+        x: x as f64,
+        y: y as f64,
+        width: (w as f64).max(800.0),
+        height: ((h as f64) - 2.0).max(598.0),
+        is_logical: false,
+    }
+}
+
+#[allow(dead_code)]
 pub fn windows_taskbar_inset_logical(app: &AppHandle) -> f64 {
     platform::windows_taskbar_inset_logical(app)
 }
@@ -1103,7 +1113,25 @@ pub fn start_mouse_poller(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::compute_taskbar_inset_logical;
+    use super::{compute_taskbar_inset_logical, windows_virtual_bounds};
+
+    #[test]
+    fn windows_virtual_bounds_leaves_2px_bottom_strip() {
+        let bounds = windows_virtual_bounds(0, 0, 1920, 1080);
+        assert_eq!(bounds.x, 0.0);
+        assert_eq!(bounds.y, 0.0);
+        assert_eq!(bounds.width, 1920.0);
+        assert_eq!(bounds.height, 1078.0);
+        assert!(bounds.height < 1080.0);
+        assert!(!bounds.is_logical);
+
+        // Multi-monitor negative offset & small-screen floor
+        let small = windows_virtual_bounds(-1920, -100, 640, 480);
+        assert_eq!(small.x, -1920.0);
+        assert_eq!(small.y, -100.0);
+        assert_eq!(small.width, 800.0);
+        assert_eq!(small.height, 598.0);
+    }
 
     #[test]
     fn taskbar_inset_calculates_logical_height_and_fallbacks() {
